@@ -35,6 +35,20 @@ DEFAULT_LABELS = Path("datasets/human_labels_30.jsonl")
 DEFAULT_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 
 
+def _load_dotenv(path: Path = Path(".env")) -> None:
+    """Populate unset env vars from a local .env file before initializing clients."""
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key:
+            os.environ.setdefault(key, value.strip().strip('"').strip("'"))
+
+
 def run_evaluation(
     *,
     adapter: str,
@@ -240,6 +254,7 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _load_dotenv()
     parser = argparse.ArgumentParser(prog="evalgate", description="LLM agent eval & PR gate")
     sub = parser.add_subparsers(dest="command", required=True)
 

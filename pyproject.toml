@@ -12,7 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]
-langfuse = ["langfuse>=2.50,<4"]
+langfuse = ["langfuse>=5.0,<6"]
 streamlit = ["streamlit>=1.42,<2", "pandas>=2.2,<3"]
 deepeval = ["deepeval>=2.0,<4"]
 
