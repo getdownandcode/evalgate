@@ -1,0 +1,281 @@
+"""Command-line interface for EvalGate."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from evalgate.calibrate import compute_calibration, load_human_labels
+from evalgate.client import call_chat_api, run_mock_bad, run_mock_good
+from evalgate.gate import (
+    evaluate_gates,
+    find_worst_case,
+    format_ascii_report,
+    format_markdown_comment,
+    load_gate_config,
+)
+from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
+from evalgate.metrics_judge import JudgeConfig, score_with_judge
+from evalgate.models import CaseRunResult, EvalRunReport
+from evalgate.store import (
+    load_report_json,
+    save_report_json,
+    save_to_postgres,
+    update_dashboard_index,
+)
+from evalgate.tracing import EvalTracer
+
+DEFAULT_DATASET = Path("datasets/golden_30.jsonl")
+DEFAULT_GATES = Path("configs/gates.yaml")
+DEFAULT_LABELS = Path("datasets/human_labels_30.jsonl")
+DEFAULT_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
+
+
+def run_evaluation(
+    *,
+    adapter: str,
+    label: str,
+    dataset_path: Path,
+    gates_path: Path,
+    target_url: str,
+    baseline_path: Path | None = None,
+    judge_provider: str | None = None,
+    labels_path: Path = DEFAULT_LABELS,
+    is_baseline: bool = False,
+    timeout: float = 45.0,
+) -> tuple[EvalRunReport, EvalRunReport | None]:
+    cases = load_dataset(dataset_path)
+    gate_configs, pricing = load_gate_config(gates_path)
+    judge_cfg = JudgeConfig.from_env(judge_provider)
+    baseline = load_report_json(baseline_path) if baseline_path else None
+
+    results: list[CaseRunResult] = []
+    for case in cases:
+        if adapter == "http":
+            resp = call_chat_api(target_url, case, timeout=timeout, pricing=pricing)
+        elif adapter == "mock_good":
+            resp = run_mock_good(case, pricing=pricing)
+        elif adapter == "mock_bad":
+            resp = run_mock_bad(case, pricing=pricing)
+        else:
+            raise ValueError(f"Unknown adapter: {adapter!r}")
+
+        scores, passed, failure_reasons = score_case(case, resp)
+        if judge_cfg.enabled:
+            scores = score_with_judge(case, resp, scores, judge_cfg)
+
+        retrieved_pages = (
+            resp.retrieved_pages
+            if resp.retrieved_pages
+            else [
+                {"company": c.company, "year": c.year, "page": c.page}
+                for c in resp.citations
+                if c.page is not None
+            ]
+        )
+
+        results.append(
+            CaseRunResult(
+                case_id=case.id,
+                category=case.category,
+                question=case.question,
+                expected_answer=case.expected_answer,
+                answerable=case.answerable,
+                safety_type=case.safety_type,
+                passed=passed,
+                answer=resp.answer,
+                answer_model=resp.answer_model,
+                expected_pages=case.evidence,
+                retrieved_pages=retrieved_pages,
+                citations=resp.citations,
+                tools=resp.tools,
+                scores=scores,
+                failure_reasons=failure_reasons,
+                latency_ms=resp.latency_ms,
+                tokens_total=resp.tokens_input + resp.tokens_output,
+                cost_usd=resp.cost_usd,
+                usage_estimated=resp.usage_estimated,
+                error=resp.error,
+            )
+        )
+
+    metrics = summarize_metrics(results)
+    gate_results, passed_gate = evaluate_gates(
+        metrics, baseline.metrics if baseline else None, gate_configs
+    )
+    worst_case = find_worst_case(results)
+    human_labels = load_human_labels(labels_path)
+    calibration = compute_calibration(results, human_labels, judge_cfg.enabled)
+
+    pr_raw = os.getenv("GITHUB_PR_NUMBER", "").strip()
+    pr_number = int(pr_raw) if pr_raw.isdigit() else None
+    git_sha = os.getenv("GITHUB_SHA_SHORT", "").strip()[:12] or None
+    git_branch = os.getenv("GITHUB_BRANCH", "").strip() or None
+
+    report = EvalRunReport(
+        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}",
+        label=label,
+        adapter="live_http" if adapter == "http" else adapter,
+        target_url=target_url if adapter == "http" else None,
+        git_sha=git_sha,
+        git_branch=git_branch,
+        pr_number=pr_number,
+        is_baseline=is_baseline,
+        dataset_name=dataset_path.name,
+        total_cases=len(results),
+        passed_gate=passed_gate,
+        judge_enabled=judge_cfg.enabled,
+        judge_model=judge_cfg.model if judge_cfg.enabled else None,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        metrics=metrics,
+        gate_results=gate_results,
+        worst_case=worst_case,
+        cases=results,
+        calibration=calibration,
+    )
+
+    tracer = EvalTracer()
+    trace_url = tracer.record_run(report, results)
+    if trace_url:
+        report.langfuse_trace_url = trace_url
+
+    if os.getenv("DATABASE_URL", "").strip():
+        try:
+            save_to_postgres(report)
+        except Exception as exc:
+            print(f"[evalgate] Warning: PostgreSQL write skipped ({exc})", file=sys.stderr)
+
+    return report, baseline
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    target_url = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
+    baseline_path = Path(args.baseline) if args.baseline else None
+    report, baseline = run_evaluation(
+        adapter=args.adapter,
+        label=args.label,
+        dataset_path=Path(args.dataset),
+        gates_path=Path(args.gates),
+        target_url=target_url,
+        baseline_path=baseline_path,
+        judge_provider=args.judge_provider,
+        labels_path=Path(args.labels),
+        is_baseline=args.is_baseline,
+        timeout=args.timeout,
+    )
+    if args.output:
+        save_report_json(report, Path(args.output))
+    if args.comment_out:
+        comment_path = Path(args.comment_out)
+        comment_path.parent.mkdir(parents=True, exist_ok=True)
+        comment_path.write_text(format_markdown_comment(report, baseline), encoding="utf-8")
+
+    print(format_ascii_report(report, baseline))
+    return 0 if report.passed_gate else 1
+
+
+def _cmd_calibrate(args: argparse.Namespace) -> int:
+    report = load_report_json(Path(args.report))
+    if report is None:
+        print(f"Report not found: {args.report}", file=sys.stderr)
+        return 2
+    labels = load_human_labels(Path(args.labels))
+    result = compute_calibration(report.cases, labels, report.judge_enabled)
+    print(result.model_dump_json(indent=2))
+    return 0
+
+
+def _cmd_build_snapshots(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    dataset = Path(args.dataset)
+    gates = Path(args.gates)
+    target = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
+
+    baseline, _ = run_evaluation(
+        adapter="mock_good",
+        label="Baseline fixture (v1)",
+        dataset_path=dataset,
+        gates_path=gates,
+        target_url=target,
+        judge_provider="none",
+        is_baseline=True,
+    )
+    save_report_json(baseline, data_dir / "baseline.json")
+
+    entries: list[tuple[str, EvalRunReport]] = []
+    if args.include_live:
+        live, _ = run_evaluation(
+            adapter="http",
+            label="Live Project 1 run",
+            dataset_path=dataset,
+            gates_path=gates,
+            target_url=target,
+            baseline_path=data_dir / "baseline.json",
+            judge_provider=args.judge_provider,
+            timeout=args.timeout,
+        )
+        entries.append(("live.json", live))
+
+    regression, _ = run_evaluation(
+        adapter="mock_bad",
+        label='PR "smaller chunk size"',
+        dataset_path=dataset,
+        gates_path=gates,
+        target_url=target,
+        baseline_path=data_dir / "baseline.json",
+        judge_provider="none",
+    )
+    entries.append(("regression.json", regression))
+    entries.append(("baseline.json", baseline))
+
+    latest_report = entries[0][1]
+    save_report_json(latest_report, data_dir / "latest.json")
+    update_dashboard_index(data_dir, entries)
+    print(f"Wrote {len(entries)} snapshots to {data_dir}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="evalgate", description="LLM agent eval & PR gate")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_run = sub.add_parser("run", help="Run evaluation suite and enforce quality gates")
+    p_run.add_argument("--adapter", choices=["http", "mock_good", "mock_bad"], default="mock_good")
+    p_run.add_argument("--label", default="eval run")
+    p_run.add_argument("--dataset", default=str(DEFAULT_DATASET))
+    p_run.add_argument("--gates", default=str(DEFAULT_GATES))
+    p_run.add_argument("--target-url", default="")
+    p_run.add_argument("--baseline", default="")
+    p_run.add_argument("--judge-provider", default=None)
+    p_run.add_argument("--labels", default=str(DEFAULT_LABELS))
+    p_run.add_argument("--output", default="")
+    p_run.add_argument("--comment-out", default="")
+    p_run.add_argument("--is-baseline", action="store_true")
+    p_run.add_argument("--timeout", type=float, default=45.0)
+    p_run.set_defaults(func=_cmd_run)
+
+    p_cal = sub.add_parser("calibrate", help="Measure LLM judge agreement against human labels")
+    p_cal.add_argument("--report", required=True)
+    p_cal.add_argument("--labels", default=str(DEFAULT_LABELS))
+    p_cal.set_defaults(func=_cmd_calibrate)
+
+    p_snap = sub.add_parser("build-snapshots", help="Generate JSON snapshots for the dashboard")
+    p_snap.add_argument("--data-dir", default="web/public/data")
+    p_snap.add_argument("--dataset", default=str(DEFAULT_DATASET))
+    p_snap.add_argument("--gates", default=str(DEFAULT_GATES))
+    p_snap.add_argument("--target-url", default="")
+    p_snap.add_argument("--judge-provider", default=None)
+    p_snap.add_argument("--include-live", action="store_true")
+    p_snap.add_argument("--timeout", type=float, default=45.0)
+    p_snap.set_defaults(func=_cmd_build_snapshots)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

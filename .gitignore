@@ -16,4 +16,5 @@ reports/
 .promptfoo/
 promptfoo/output.json
 *.log
+*.tsbuildinfo
 .DS_Store

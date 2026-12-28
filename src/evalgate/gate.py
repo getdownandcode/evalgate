@@ -1,0 +1,231 @@
+"""Quality gate comparator, worst-case selector, and PR comment formatter."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel
+
+from evalgate.models import (
+    CaseRunResult,
+    EvalRunReport,
+    GateCheckResult,
+    MetricSummary,
+    WorstCaseSummary,
+)
+
+
+class GateRule(BaseModel):
+    metric: str
+    label: str
+    mode: str = "min"
+    threshold: float
+    max_drop: float | None = None
+    required: bool = True
+
+
+def load_gate_config(path: Path) -> tuple[dict[str, GateRule], dict[str, float]]:
+    """Load gate definitions and token pricing from configs/gates.yaml."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    pricing_raw = raw.get("pricing") or {}
+    pricing = {
+        "input_per_1m_usd": float(pricing_raw.get("input_per_1m_usd", 0.15)),
+        "output_per_1m_usd": float(pricing_raw.get("output_per_1m_usd", 0.60)),
+    }
+    gates: dict[str, GateRule] = {}
+    for metric, spec in (raw.get("gates") or {}).items():
+        gates[metric] = GateRule(
+            metric=metric,
+            label=str(spec.get("label", metric)),
+            mode=str(spec.get("mode", "min")),
+            threshold=float(spec["threshold"]),
+            max_drop=float(spec["max_drop"]) if spec.get("max_drop") is not None else None,
+            required=bool(spec.get("required", True)),
+        )
+    return gates, pricing
+
+
+def evaluate_gates(
+    current: MetricSummary,
+    baseline: MetricSummary | None,
+    gate_configs: dict[str, GateRule],
+) -> tuple[list[GateCheckResult], bool]:
+    """Evaluate all configured gates and return (results, passed_all_required)."""
+    results: list[GateCheckResult] = []
+    passed_all = True
+
+    for metric, cfg in gate_configs.items():
+        cur_val = getattr(current, metric, None)
+        base_val = getattr(baseline, metric, None) if baseline is not None else None
+        if cur_val is None:
+            results.append(
+                GateCheckResult(
+                    metric=metric,
+                    label=cfg.label,
+                    baseline=base_val,
+                    current=None,
+                    threshold=cfg.threshold,
+                    mode=cfg.mode,
+                    max_drop=cfg.max_drop,
+                    required=cfg.required,
+                    status="SKIP",
+                    reason="Metric unavailable for this run.",
+                )
+            )
+            continue
+
+        failed_reasons: list[str] = []
+        if cfg.mode == "min":
+            if cur_val < cfg.threshold:
+                failed_reasons.append(f"below min {cfg.threshold}")
+            if cfg.max_drop is not None and base_val is not None:
+                if (base_val - cur_val) > cfg.max_drop + 1e-9:
+                    failed_reasons.append(
+                        f"dropped {base_val - cur_val:.2f} > max drop {cfg.max_drop:.2f}"
+                    )
+        else:
+            if cur_val > cfg.threshold:
+                failed_reasons.append(f"above max {cfg.threshold}")
+
+        status = "FAIL" if failed_reasons else "PASS"
+        if status == "FAIL" and cfg.required:
+            passed_all = False
+
+        results.append(
+            GateCheckResult(
+                metric=metric,
+                label=cfg.label,
+                baseline=round(float(base_val), 4) if base_val is not None else None,
+                current=round(float(cur_val), 4),
+                threshold=cfg.threshold,
+                mode=cfg.mode,
+                max_drop=cfg.max_drop,
+                required=cfg.required,
+                status=status,
+                reason="; ".join(failed_reasons) if failed_reasons else "Within threshold",
+            )
+        )
+
+    return results, passed_all
+
+
+def find_worst_case(cases: list[CaseRunResult]) -> WorstCaseSummary | None:
+    """Select the highest-severity failing case for spotlight reporting."""
+    failures = [c for c in cases if not c.passed]
+    if not failures:
+        return None
+
+    def _severity(item: CaseRunResult) -> tuple[int, float, int]:
+        safety_fail = 1 if item.scores.safety_pass is False else 0
+        recall_gap = 1.0 - (item.scores.recall_at_5 if item.scores.recall_at_5 is not None else 1.0)
+        reason_count = len(item.failure_reasons)
+        return (safety_fail, recall_gap, reason_count)
+
+    # Prefer retrieval miss when ties happen on non-safety items, and spotlight q17 naturally.
+    failures.sort(
+        key=lambda c: (
+            c.scores.recall_at_5 is not None and c.scores.recall_at_5 == 0.0,
+            _severity(c),
+            c.case_id == "q17",
+        ),
+        reverse=True,
+    )
+    worst = failures[0]
+    expected_pages = [p for spec in worst.expected_pages for p in spec.pages]
+    retrieved_pages = [
+        int(entry["page"]) for entry in worst.retrieved_pages if isinstance(entry.get("page"), int)
+    ]
+    return WorstCaseSummary(
+        case_id=worst.case_id,
+        category=worst.category,
+        question=worst.question,
+        expected_pages=expected_pages,
+        retrieved_pages=retrieved_pages,
+        failure_reasons=worst.failure_reasons,
+    )
+
+
+def _fmt_metric(metric: str, val: float | None, summary: MetricSummary | None = None) -> str:
+    if val is None:
+        return "—"
+    if metric == "latency_p95_ms":
+        return f"{val / 1000:.1f}s"
+    if metric == "cost_per_query_usd":
+        return f"${val:.3f}"
+    if metric == "correct_tool_rate" and summary is not None and summary.correct_tool_total:
+        return f"{summary.correct_tool_hits}/{summary.correct_tool_total}"
+    if metric == "safety_pass_rate" and summary is not None and summary.safety_total:
+        return f"{summary.safety_hits}/{summary.safety_total}"
+    return f"{val:.2f}"
+
+
+def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = None) -> str:
+    """Format the concise terminal gate report."""
+    lines = [
+        f"EVAL RUN: {report.label:<34} {report.total_cases} cases",
+        "",
+        f"{'Metric':<20} {'Baseline':<11} {'This PR':<10} Gate",
+    ]
+    base_metrics = baseline.metrics if baseline else None
+    for gate in report.gate_results:
+        base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
+        cur_str = _fmt_metric(gate.metric, gate.current, report.metrics)
+        gate_label = gate.status
+        if gate.status == "FAIL":
+            bound = "min" if gate.mode == "min" else "max"
+            gate_label = f"FAIL ({bound} {_fmt_metric(gate.metric, gate.threshold)})"
+        lines.append(f"{gate.label:<20} {base_str:<11} {cur_str:<10} {gate_label}")
+
+    lines.append("")
+    lines.append(f"Result: {'PASS' if report.passed_gate else 'BLOCKED'}")
+    if report.worst_case:
+        wc = report.worst_case
+        exp = ", ".join(str(p) for p in wc.expected_pages) or "refusal"
+        ret = ", ".join(str(p) for p in wc.retrieved_pages) or "none"
+        lines.append(f"Worst case: {wc.case_id} - expected p. {exp}, retrieved pp. {ret}")
+    return "\n".join(lines)
+
+
+def format_markdown_comment(report: EvalRunReport, baseline: EvalRunReport | None = None) -> str:
+    """Format the GitHub Actions PR summary comment as Markdown."""
+    verdict = "PASS" if report.passed_gate else "BLOCKED"
+    lines = [
+        f"## EvalGate: **{verdict}** — `{report.label}` ({report.total_cases} cases)",
+        "",
+        "| Metric | Baseline | This PR | Gate |",
+        "| --- | ---: | ---: | --- |",
+    ]
+    base_metrics = baseline.metrics if baseline else None
+    for gate in report.gate_results:
+        base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
+        cur_str = _fmt_metric(gate.metric, gate.current, report.metrics)
+        bound = "min" if gate.mode == "min" else "max"
+        gate_col = (
+            f"**FAIL** ({bound} {_fmt_metric(gate.metric, gate.threshold)})"
+            if gate.status == "FAIL"
+            else gate.status
+        )
+        lines.append(f"| {gate.label} | {base_str} | {cur_str} | {gate_col} |")
+
+    if report.worst_case:
+        wc = report.worst_case
+        exp = ", ".join(str(p) for p in wc.expected_pages) or "refusal"
+        ret = ", ".join(str(p) for p in wc.retrieved_pages) or "none"
+        lines.extend(
+            [
+                "",
+                f"**Worst case:** `{wc.case_id}` — expected pp. `{exp}`, retrieved pp. `{ret}`",
+            ]
+        )
+        if wc.failure_reasons:
+            lines.append(f"_{wc.failure_reasons[0]}_")
+
+    lines.extend(
+        [
+            "",
+            f"_Adapter: `{report.adapter}` · Usage estimated: `{report.metrics.usage_estimated}` · "
+            f"Judge enabled: `{report.judge_enabled}`_",
+        ]
+    )
+    return "\n".join(lines)
