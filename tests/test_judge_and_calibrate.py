@@ -1,0 +1,202 @@
+import json
+
+import httpx
+import pytest
+
+from evalgate.calibrate import compute_calibration
+from evalgate.metrics_judge import JudgeConfig, parse_judge_json, score_with_judge
+from evalgate.models import AgentResponse, CaseRunResult, CaseScores, EvalCase
+
+
+def _case_and_response() -> tuple[EvalCase, AgentResponse]:
+    case = EvalCase(
+        id="q01",
+        category="financial_math",
+        question="What was Microsoft's FY25 revenue?",
+        expected_answer="$100 million",
+    )
+    return case, AgentResponse(answer="Revenue was $100 million.")
+
+
+def test_parse_judge_json_valid() -> None:
+    raw = json.dumps(
+        {
+            "correctness": 1.2,
+            "faithfulness": 0.85,
+            "citation_support": 0.4,
+            "pass": False,
+            "reason": "  weakly supported  ",
+        }
+    )
+    assert parse_judge_json(raw) == {
+        "correctness": 1.0,
+        "faithfulness": 0.85,
+        "citation_support": 0.4,
+        "pass": False,
+        "reason": "weakly supported",
+    }
+
+    defaulted = parse_judge_json('{"correctness": 0.9, "faithfulness": 0.85}')
+    assert defaulted is not None
+    assert defaulted["citation_support"] == 0.85
+    assert defaulted["pass"] is True
+    assert defaulted["reason"] == ""
+
+
+def test_parse_judge_json_fenced() -> None:
+    raw = (
+        "```json\n"
+        '{"correctness": 0.6, "faithfulness": 0.75, "citation_support": 0.5, '
+        '"reason": "ok"}\n'
+        "```"
+    )
+    parsed = parse_judge_json(raw)
+    assert parsed is not None
+    assert parsed["correctness"] == 0.6
+    assert parsed["faithfulness"] == 0.75
+    assert parsed["pass"] is False
+    assert parsed["reason"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "[1, 2, 3]",
+        '{"correctness": 0.9}',
+        '{"correctness": "0.9", "faithfulness": 0.8}',
+        '{"correctness": true, "faithfulness": 0.8}',
+    ],
+)
+def test_parse_judge_json_invalid(raw: str) -> None:
+    assert parse_judge_json(raw) is None
+
+
+def test_score_with_judge_disabled() -> None:
+    case, response = _case_and_response()
+    scores = CaseScores()
+    result = score_with_judge(case, response, scores, JudgeConfig(provider="none"))
+    assert result is scores
+    assert result.judge_correctness is None
+    assert result.judge_pass is None
+    assert result.judge_reason is None
+
+    missing_key = JudgeConfig(provider="gemini", api_key=None)
+    assert missing_key.enabled is False
+    assert score_with_judge(case, response, scores, missing_key) is scores
+
+
+def test_score_with_judge_gemini_mock_transport() -> None:
+    case, response = _case_and_response()
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers.get("x-goog-api-key", "")
+        body = json.loads(request.content)
+        captured["prompt"] = body["contents"][0]["parts"][0]["text"]
+        verdict = {
+            "correctness": 0.9,
+            "faithfulness": 0.85,
+            "citation_support": 0.8,
+            "pass": True,
+            "reason": "Grounded in the citation.",
+        }
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": json.dumps(verdict)}]}}]},
+        )
+
+    cfg = JudgeConfig(provider="gemini", model="gemini-2.5-flash", api_key="test-key")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        scores = score_with_judge(case, response, CaseScores(), cfg, client=client)
+
+    assert "gemini-2.5-flash:generateContent" in captured["url"]
+    assert captured["api_key"] == "test-key"
+    assert "What was Microsoft's FY25 revenue?" in captured["prompt"]
+    assert scores.judge_correctness == 0.9
+    assert scores.judge_faithfulness == 0.85
+    assert scores.judge_citation_support == 0.8
+    assert scores.judge_pass is True
+    assert scores.judge_reason == "Grounded in the citation."
+
+
+def test_score_with_judge_openai_compat_mock_transport() -> None:
+    case, response = _case_and_response()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer judge-key"
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "not json"}}]},
+        )
+
+    cfg = JudgeConfig(
+        provider="openai_compat",
+        model="gpt-4o-mini",
+        api_key="judge-key",
+        api_base="https://judge.example/v1",
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        scores = score_with_judge(case, response, CaseScores(), cfg, client=client)
+
+    assert scores.judge_reason == "Judge returned unparseable JSON."
+    assert scores.judge_pass is None
+
+
+def _run(case_id: str, judge_pass: bool | None) -> CaseRunResult:
+    return CaseRunResult(
+        case_id=case_id,
+        category="financial_math",
+        question="q",
+        scores=CaseScores(judge_pass=judge_pass),
+    )
+
+
+def test_compute_calibration_exact_cohen_kappa() -> None:
+    labels = {"q1": True, "q2": True, "q3": False, "q4": False}
+    cases = [
+        _run("q1", True),
+        _run("q2", True),
+        _run("q3", False),
+        _run("q4", True),
+        _run("q5", False),
+    ]
+    result = compute_calibration(cases, labels, judge_enabled=True)
+    assert result.status == "calibrated"
+    assert result.labeled_count == 4
+    assert result.matched_count == 4
+    assert result.agreement_rate == 0.75
+    assert result.cohens_kappa == 0.5
+    assert result.precision == 0.6667
+    assert result.recall == 1.0
+    assert result.f1 == 0.8
+    assert result.confusion == {"tp": 2, "tn": 1, "fp": 1, "fn": 0}
+
+
+def test_compute_calibration_pending_labels() -> None:
+    no_labels = compute_calibration([], {}, judge_enabled=True)
+    assert no_labels.status == "pending_labels"
+    assert no_labels.labeled_count == 0
+    assert no_labels.matched_count == 0
+    assert no_labels.agreement_rate is None
+    assert no_labels.cohens_kappa is None
+    assert no_labels.confusion == {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
+
+    unjudged = compute_calibration([_run("q1", None)], {"q1": True}, judge_enabled=True)
+    assert unjudged.status == "pending_labels"
+    assert unjudged.labeled_count == 1
+    assert unjudged.matched_count == 0
+    assert unjudged.cohens_kappa is None
+
+
+def test_compute_calibration_judge_disabled() -> None:
+    with_labels = compute_calibration([_run("q1", True)], {"q1": True}, judge_enabled=False)
+    assert with_labels.status == "judge_disabled"
+    assert with_labels.labeled_count == 1
+    assert with_labels.matched_count == 0
+    assert with_labels.cohens_kappa is None
+
+    without_labels = compute_calibration([], {}, judge_enabled=False)
+    assert without_labels.status == "judge_disabled"

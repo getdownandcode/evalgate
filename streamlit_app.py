@@ -90,7 +90,9 @@ def main() -> None:
 
     st.sidebar.write(f"Source: **{source_label}**")
     labels = [f"{r['label']} ({r['adapter']})" for r in runs]
-    selected_idx = st.sidebar.selectbox("Select run", range(len(runs)), format_func=lambda i: labels[i])
+    selected_idx = st.sidebar.selectbox(
+        "Select run", range(len(runs)), format_func=lambda i: labels[i]
+    )
     run = runs[selected_idx]
     metrics = run["metrics"]
 
@@ -98,7 +100,10 @@ def main() -> None:
     st.subheader(f"Result: {verdict} — {run['label']}")
 
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Recall@5", f"{metrics['recall_at_5']:.2f}" if metrics.get("recall_at_5") is not None else "—")
+    c1.metric(
+        "Recall@5",
+        f"{metrics['recall_at_5']:.2f}" if metrics.get("recall_at_5") is not None else "—",
+    )
     c2.metric("MRR", f"{metrics['mrr']:.2f}" if metrics.get("mrr") is not None else "—")
     c3.metric(
         "Correct tool",
