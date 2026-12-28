@@ -34,7 +34,9 @@ def call_api(prompt: str, options: dict, context: dict) -> dict:
     base_url = os.getenv("EVAL_TARGET_URL") or config.get(
         "base_url", "https://agentic-rag-platform-zeta.vercel.app"
     )
-    timeout = float(config.get("timeout", 45))
+    # promptfoo interprets config.timeout in milliseconds.
+    raw_timeout = float(config.get("timeout", 45000))
+    timeout = raw_timeout / 1000.0 if raw_timeout > 300 else raw_timeout
     vars_dict = context.get("vars", {})
 
     body = {"question": prompt}

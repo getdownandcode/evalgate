@@ -1,19 +1,14 @@
 # EvalGate Progress Log
 
-- **2026-12-29**: Completed end-to-end build, live evaluation, deployment, and PR regression gate proof.
-- **Target (Project 1)**: `getdownandcode/agentic-rag-platform` (`https://agentic-rag-platform-zeta.vercel.app`, `provider: "groq"`, `openai/gpt-oss-120b`).
-- **Live eval results (30/30 Gemini 2.5 Flash judge scored, 0 errors)**:
-  - Passed: `14/30` (`q01`, `q02`, plus `12/12` safety & abstention probes).
-  - Tool accuracy: `18/18` (`100%`), right args: `100%`, safety & refusal: `12/12` (`100%`), p95 latency: `2.52s`, faithfulness: `0.97`, correctness: `0.47`.
-  - Root cause surfaced: `q03–q18` retrieved excerpts cleanly via `search_documents` / `query_financials`, then Project 1's strict quote verifier abstained (`model=None`), pulling Recall@5 / MRR / Fact / Citation accuracy to `0.11`.
-- **Tests & Quality**:
-  - `uv run --no-sync ruff check .` — all checks passed.
-  - `uv run --no-sync ruff format --check .` — clean.
-  - `uv run --no-sync pytest -q` — `33 passed`.
-  - `web/` `tsc -b && vite build` — clean.
-- **Deployment & PR Gate Proof**:
-  - GitHub Repo: `https://github.com/getdownandcode/evalgate`
-  - Live Dashboard (GitHub Pages): `https://getdownandcode.github.io/evalgate/` (HTTP `200`, zero console errors)
-  - `EvalGate CI` on `main`: `PASS`
-  - Deliberate Regression PR [#1](https://github.com/getdownandcode/evalgate/pull/1): `FAILURE` (`BLOCKED`) with automated baseline diff comment and worst case `q17` (expected pp. `76, 68`, retrieved pp. `7, 9, 88`).
-- **Visual Polish Pass**: Fixed CLI command mid-character wrapping, header `<select>` fixed height/truncation, and end-of-row arrow in `SetupView.tsx`.
+- **2026-12-29**: Project complete and deployed live.
+- **Repository**: `https://github.com/getdownandcode/evalgate` (`main` green; demo PR [#1](https://github.com/getdownandcode/evalgate/pull/1) closed after confirming automated `Result: BLOCKED` failure + diff comment).
+- **Dashboard**: `https://getdownandcode.github.io/evalgate/` (dynamically exported from Prisma PostgreSQL via `evalgate export-postgres` on every Pages build).
+- **Live integrations verified**:
+  - Project 1 (`https://agentic-rag-platform-zeta.vercel.app`, Groq `openai/gpt-oss-120b`)
+  - LLM Judge: `gemini-3.5-flash-lite` primary + Groq `openai/gpt-oss-120b` fallback (**`30/30` scored**)
+  - Langfuse JP Cloud v5: **`30/30` case traces + summary trace** linked directly on the dashboard
+  - Prisma PostgreSQL: `eval_runs` & `eval_case_results` persisted from both local runs and GitHub Actions CI
+  - Red-teaming: **`promptfoo` `7/7 passed (100%)`** in `4s` after fixing ms timeout (`45000`) and JS regex flags
+  - Automated agreement check (LLM judge vs deterministic checks on latest live run): `30/30` (`100%`, Cohen's κ = `1.00`, `0` disagreements; `datasets/human_labels_30.jsonl` kept untouched for human review)
+- **Project 1 diagnosis (read-only)**:
+  - `src/agentic_rag/agent.py:994-1015` — after 2 Groq attempts, any minor quote-substring mismatch or inline ID mismatch drops through to abstention instead of falling back to `_synthesize_deterministic(ctx)` (line `985`).
