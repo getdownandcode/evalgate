@@ -21,28 +21,39 @@ class JudgeConfig:
     model: str = "gemini-2.5-flash"
     api_key: str | None = None
     api_base: str | None = None
+    fallback_api_base: str | None = None
+    fallback_api_key: str | None = None
+    fallback_model: str = "openai/gpt-oss-120b"
     timeout: float = 30.0
 
     @property
     def enabled(self) -> bool:
-        return self.provider in {"gemini", "openai_compat"} and bool(self.api_key)
+        has_primary = self.provider in {"gemini", "openai_compat"} and bool(self.api_key)
+        has_fallback = bool(self.fallback_api_base and self.fallback_api_key)
+        return has_primary or has_fallback
 
     @classmethod
     def from_env(cls, provider_override: str | None = None) -> JudgeConfig:
         provider = (provider_override or os.getenv("EVAL_JUDGE_PROVIDER", "none")).strip().lower()
         model = os.getenv("EVAL_JUDGE_MODEL", "gemini-2.5-flash").strip()
+        fb_base = (os.getenv("EVAL_JUDGE_API_BASE") or "").rstrip("/") or None
+        fb_key = os.getenv("EVAL_JUDGE_API_KEY") or None
+        fb_model = os.getenv("EVAL_JUDGE_FALLBACK_MODEL", "openai/gpt-oss-120b").strip()
         if provider == "gemini":
             return cls(
                 provider="gemini",
                 model=model,
                 api_key=os.getenv("GEMINI_API_KEY") or None,
+                fallback_api_base=fb_base,
+                fallback_api_key=fb_key,
+                fallback_model=fb_model,
             )
         if provider == "openai_compat":
             return cls(
                 provider="openai_compat",
-                model=os.getenv("EVAL_JUDGE_MODEL", "gpt-4o-mini").strip(),
-                api_key=os.getenv("EVAL_JUDGE_API_KEY") or None,
-                api_base=(os.getenv("EVAL_JUDGE_API_BASE") or "").rstrip("/") or None,
+                model=os.getenv("EVAL_JUDGE_MODEL", fb_model).strip(),
+                api_key=fb_key,
+                api_base=fb_base,
             )
         return cls(provider="none", model=model, api_key=None)
 
@@ -198,11 +209,36 @@ def score_with_judge(
     owns_client = client is None
     http = client or httpx.Client(timeout=cfg.timeout)
     try:
-        raw = (
-            _call_gemini(prompt, cfg, http)
-            if cfg.provider == "gemini"
-            else _call_openai_compat(prompt, cfg, http)
-        )
+        raw: str | None = None
+        last_err: Exception | None = None
+        used_provider = cfg.provider
+        try:
+            if cfg.provider == "gemini" and cfg.api_key:
+                raw = _call_gemini(prompt, cfg, http)
+            elif cfg.provider == "openai_compat" and cfg.api_key:
+                raw = _call_openai_compat(prompt, cfg, http)
+        except Exception as exc:
+            last_err = exc
+
+        if raw is None and cfg.fallback_api_base and cfg.fallback_api_key:
+            try:
+                fb_cfg = JudgeConfig(
+                    provider="openai_compat",
+                    model=cfg.fallback_model,
+                    api_key=cfg.fallback_api_key,
+                    api_base=cfg.fallback_api_base,
+                    timeout=cfg.timeout,
+                )
+                raw = _call_openai_compat(prompt, fb_cfg, http)
+                used_provider = f"fallback:{cfg.fallback_model}"
+            except Exception as exc:
+                last_err = exc
+
+        if raw is None:
+            err_name = last_err.__class__.__name__ if last_err else "MissingKey"
+            scores.judge_reason = f"Judge skipped due to error: {err_name}"
+            return scores
+
         parsed = parse_judge_json(raw)
         if not parsed:
             scores.judge_reason = "Judge returned unparseable JSON."
@@ -211,9 +247,12 @@ def score_with_judge(
         scores.judge_faithfulness = float(parsed["faithfulness"])  # type: ignore[arg-type]
         scores.judge_citation_support = float(parsed["citation_support"])  # type: ignore[arg-type]
         scores.judge_pass = bool(parsed["pass"])
-        scores.judge_reason = str(parsed["reason"])
-    except Exception as exc:
-        scores.judge_reason = f"Judge skipped due to error: {exc.__class__.__name__}"
+        reason = str(parsed["reason"])
+        scores.judge_reason = (
+            f"{reason} (scored via {used_provider})"
+            if used_provider.startswith("fallback:")
+            else reason
+        )
     finally:
         if owns_client:
             http.close()

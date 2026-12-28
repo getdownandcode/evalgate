@@ -85,12 +85,17 @@ jobs:
             fi
           fi
           mkdir -p reports
+          JUDGE_ARGS=""
+          if [ "$ADAPTER" = "http" ]; then
+            JUDGE_ARGS="--judge-provider gemini"
+          fi
           uv run --no-sync python -m evalgate run \
             --adapter "$ADAPTER" \
             --label "$LABEL" \
             --baseline web/public/data/baseline.json \
             --output reports/eval-report.json \
-            --comment-out reports/pr-comment.md
+            --comment-out reports/pr-comment.md \
+            $JUDGE_ARGS
           EXIT_CODE=$?
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           if [ -f reports/pr-comment.md ]; then

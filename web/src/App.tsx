@@ -257,7 +257,9 @@ export function App() {
         }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>EvalGate · Continuous evaluation for agentic-rag-platform</span>
+          <span>
+            EvalGate · Live runs exported from PostgreSQL &amp; traced in Langfuse Cloud
+          </span>
           <span>Estimated usage flagged wherever upstream omits token counts.</span>
         </div>
       </footer>

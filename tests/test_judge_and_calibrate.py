@@ -121,6 +121,50 @@ def test_score_with_judge_gemini_mock_transport() -> None:
     assert scores.judge_reason == "Grounded in the citation."
 
 
+def test_score_with_judge_falls_back_to_openai_compat() -> None:
+    case, response = _case_and_response()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "generativelanguage.googleapis.com" in str(request.url):
+            return httpx.Response(500, json={"error": "primary failed"})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "correctness": 1.0,
+                                    "faithfulness": 0.95,
+                                    "citation_support": 0.9,
+                                    "pass": True,
+                                    "reason": "Verified via fallback.",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    cfg = JudgeConfig(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        api_key="test-gemini",
+        fallback_api_base="https://api.groq.com/openai/v1",
+        fallback_api_key="test-groq",
+        fallback_model="openai/gpt-oss-120b",
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        scores = score_with_judge(case, response, CaseScores(), cfg, client=client)
+
+    assert scores.judge_pass is True
+    assert scores.judge_correctness == 1.0
+    assert scores.judge_faithfulness == 0.95
+    assert "fallback:openai/gpt-oss-120b" in (scores.judge_reason or "")
+
+
 def test_score_with_judge_openai_compat_mock_transport() -> None:
     case, response = _case_and_response()
 

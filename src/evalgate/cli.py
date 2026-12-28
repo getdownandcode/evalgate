@@ -22,6 +22,7 @@ from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
 from evalgate.metrics_judge import JudgeConfig, score_with_judge
 from evalgate.models import CaseRunResult, EvalRunReport
 from evalgate.store import (
+    export_runs_from_postgres,
     load_report_json,
     save_report_json,
     save_to_postgres,
@@ -253,6 +254,19 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_postgres(args: argparse.Namespace) -> int:
+    reports = export_runs_from_postgres(
+        Path(args.data_dir),
+        dataset_path=Path(args.dataset),
+        limit=args.limit,
+    )
+    if not reports:
+        print("No PostgreSQL runs exported (DATABASE_URL unset or empty).", file=sys.stderr)
+        return 0
+    print(f"Exported {len(reports)} run(s) from PostgreSQL to {args.data_dir}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _load_dotenv()
     parser = argparse.ArgumentParser(prog="evalgate", description="LLM agent eval & PR gate")
@@ -287,6 +301,12 @@ def main(argv: list[str] | None = None) -> int:
     p_snap.add_argument("--include-live", action="store_true")
     p_snap.add_argument("--timeout", type=float, default=45.0)
     p_snap.set_defaults(func=_cmd_build_snapshots)
+
+    p_exp = sub.add_parser("export-postgres", help="Export real runs from Postgres to web JSON")
+    p_exp.add_argument("--data-dir", default="web/public/data")
+    p_exp.add_argument("--dataset", default=str(DEFAULT_DATASET))
+    p_exp.add_argument("--limit", type=int, default=12)
+    p_exp.set_defaults(func=_cmd_export_postgres)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

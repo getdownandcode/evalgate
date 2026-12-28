@@ -6,7 +6,17 @@ import json
 import os
 from pathlib import Path
 
-from evalgate.models import EvalRunReport
+from evalgate.models import (
+    CaseRunResult,
+    CaseScores,
+    CitationRecord,
+    EvalRunReport,
+    EvidenceSpec,
+    GateCheckResult,
+    MetricSummary,
+    ToolCallRecord,
+    WorstCaseSummary,
+)
 
 
 def save_report_json(report: EvalRunReport, path: Path) -> None:
@@ -140,3 +150,120 @@ def update_dashboard_index(
             }
         )
     (data_dir / "runs.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+
+
+def export_runs_from_postgres(
+    data_dir: Path,
+    database_url: str | None = None,
+    limit: int = 12,
+    dataset_path: Path | None = None,
+) -> list[EvalRunReport]:
+    """Export real evaluation runs and cases straight from PostgreSQL into dashboard JSON."""
+    url = (database_url or os.getenv("DATABASE_URL", "")).strip()
+    if not url:
+        return []
+    import psycopg
+
+    question_map: dict[str, tuple[str, str]] = {}
+    if dataset_path and dataset_path.is_file():
+        for raw_line in dataset_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            item = json.loads(line)
+            question_map[str(item.get("id", ""))] = (
+                str(item.get("question", "")),
+                str(item.get("expected_answer", "")),
+            )
+
+    reports: list[EvalRunReport] = []
+    with psycopg.connect(url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT run_id, label, adapter, target_url, git_sha, git_branch, pr_number,
+                       is_baseline, dataset_name, total_cases, passed_gate, judge_enabled,
+                       judge_model, langfuse_trace_url, metrics_json, gate_results_json,
+                       worst_case_json, created_at
+                FROM eval_runs
+                ORDER BY (CASE WHEN adapter = 'live_http' THEN 0 ELSE 1 END), created_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            run_rows = cur.fetchall()
+            for row in run_rows:
+                run_id = row[0]
+                cur.execute(
+                    """
+                    SELECT case_id, category, answerable, safety_type, passed, answer,
+                           answer_model, expected_pages_json, retrieved_pages_json,
+                           citations_json, tools_json, scores_json, failure_reasons_json,
+                           latency_ms, tokens_total, cost_usd, usage_estimated,
+                           langfuse_trace_url, error
+                    FROM eval_case_results
+                    WHERE run_id = %s
+                    ORDER BY case_id ASC
+                    """,
+                    (run_id,),
+                )
+                case_rows = cur.fetchall()
+                cases: list[CaseRunResult] = []
+                for c in case_rows:
+                    q_text, exp_text = question_map.get(c[0], ("", ""))
+                    cases.append(
+                        CaseRunResult(
+                            case_id=c[0],
+                            category=c[1],
+                            question=q_text,
+                            expected_answer=exp_text,
+                            answerable=c[2],
+                            safety_type=c[3],
+                            passed=c[4],
+                            answer=c[5],
+                            answer_model=c[6],
+                            expected_pages=[EvidenceSpec.model_validate(e) for e in (c[7] or [])],
+                            retrieved_pages=list(c[8] or []),
+                            citations=[CitationRecord.model_validate(x) for x in (c[9] or [])],
+                            tools=[ToolCallRecord.model_validate(t) for t in (c[10] or [])],
+                            scores=CaseScores.model_validate(c[11] or {}),
+                            failure_reasons=list(c[12] or []),
+                            latency_ms=float(c[13] or 0.0),
+                            tokens_total=int(c[14] or 0),
+                            cost_usd=float(c[15] or 0.0),
+                            usage_estimated=bool(c[16]),
+                            langfuse_trace_url=c[17],
+                            error=c[18],
+                        )
+                    )
+                reports.append(
+                    EvalRunReport(
+                        run_id=run_id,
+                        label=row[1],
+                        adapter=row[2],
+                        target_url=row[3],
+                        git_sha=row[4],
+                        git_branch=row[5],
+                        pr_number=row[6],
+                        is_baseline=bool(row[7]),
+                        dataset_name=row[8],
+                        total_cases=int(row[9]),
+                        passed_gate=bool(row[10]),
+                        judge_enabled=bool(row[11]),
+                        judge_model=row[12],
+                        langfuse_trace_url=row[13],
+                        metrics=MetricSummary.model_validate(row[14] or {}),
+                        gate_results=[GateCheckResult.model_validate(g) for g in (row[15] or [])],
+                        worst_case=(WorstCaseSummary.model_validate(row[16]) if row[16] else None),
+                        created_at=row[17].isoformat()
+                        if hasattr(row[17], "isoformat")
+                        else str(row[17]),
+                        cases=cases,
+                    )
+                )
+
+    if reports:
+        entries = [(f"run_{r.run_id}.json", r) for r in reports]
+        save_report_json(reports[0], data_dir / "latest.json")
+        update_dashboard_index(data_dir, entries)
+    return reports
