@@ -1,0 +1,289 @@
+import { useEffect, useRef } from "react";
+import { Clock, ExternalLink, Wrench, X } from "lucide-react";
+import type { CaseRunResult } from "../types";
+import { formatCategoryLabel, fmtLatency, fmtRatio, fmtUsd } from "../lib/format";
+import { StatusBadge } from "./StatusBadge";
+
+interface CaseDrawerProps {
+  item: CaseRunResult | null;
+  onClose: () => void;
+}
+
+export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!item) return;
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [item, onClose]);
+
+  if (!item) return null;
+
+  const expectedPages = item.expected_pages.flatMap((spec) =>
+    spec.pages.map((page) => (spec.year ? `FY${String(spec.year).slice(-2)} p. ${page}` : `p. ${page}`)),
+  );
+  const retrievedPages = item.retrieved_pages
+    .filter((entry) => entry.page != null)
+    .map((entry) => (entry.year ? `FY${String(entry.year).slice(-2)} p. ${entry.page}` : `p. ${entry.page}`));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawer-title"
+    >
+      <button
+        type="button"
+        aria-label="Close case details"
+        onClick={onClose}
+        className="absolute inset-0 cursor-default"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.62)" }}
+      />
+
+      <div
+        className="drawer-overlay motion-drawer relative z-10 flex h-full w-full max-w-2xl flex-col overflow-y-auto border-s p-6"
+        style={{
+          backgroundColor: "var(--color-bg-surface)",
+          borderColor: "var(--color-border-hairline)",
+          boxShadow: "var(--shadow-drawer)",
+        }}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-num text-xs font-medium" style={{ color: "var(--color-accent-solid)" }}>
+                {item.case_id}
+              </span>
+              <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                {formatCategoryLabel(item.category)}
+              </span>
+              <StatusBadge status={item.passed ? "PASS" : "FAIL"} />
+            </div>
+            <h2
+              id="drawer-title"
+              className="mt-2 text-base font-medium leading-snug"
+              style={{ color: "var(--color-text-primary)" }}
+            >
+              {item.question}
+            </h2>
+          </div>
+
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close case details"
+            className="pressable inline-flex h-8 w-8 shrink-0 items-center justify-center border"
+            style={{
+              borderRadius: "var(--radius-control)",
+              backgroundColor: "var(--color-bg-elevated)",
+              borderColor: "var(--color-border-hairline)",
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatTile label="Recall@5" value={fmtRatio(item.scores.recall_at_5, 2)} />
+          <StatTile label="MRR" value={fmtRatio(item.scores.mrr, 2)} />
+          <StatTile label="Latency" value={fmtLatency(item.latency_ms)} />
+          <StatTile label={item.usage_estimated ? "Est. cost" : "Cost"} value={fmtUsd(item.cost_usd)} />
+        </div>
+
+        {item.failure_reasons.length > 0 && (
+          <div
+            className="mt-5 border p-4"
+            style={{
+              borderRadius: "var(--radius-control)",
+              backgroundColor: "var(--color-fail-bg)",
+              borderColor: "var(--color-fail-border)",
+            }}
+          >
+            <h3 className="text-xs font-medium" style={{ color: "var(--color-fail-fg)" }}>
+              Failure reasons
+            </h3>
+            <ul className="mt-2 list-disc space-y-1 ps-5 text-sm" style={{ color: "var(--color-text-primary)" }}>
+              {item.failure_reasons.map((reason, idx) => (
+                <li key={idx}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mt-6 grid gap-5">
+          <div>
+            <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
+              Agent answer
+            </h3>
+            <div className="surface-inset mt-2 p-4 text-sm leading-relaxed" style={{ color: "var(--color-text-primary)" }}>
+              {item.error ? (
+                <span style={{ color: "var(--color-fail-fg)" }}>{item.error}</span>
+              ) : (
+                item.answer || "No answer returned."
+              )}
+              {item.answer_model && (
+                <p className="mt-2 font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  Model: {item.answer_model}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
+              Expected answer
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
+              {item.expected_answer || "—"}
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="surface-inset p-3.5">
+              <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+                Expected pages
+              </div>
+              <div className="font-mono-num mt-1.5 text-xs" style={{ color: "var(--color-text-primary)" }}>
+                {expectedPages.length > 0 ? expectedPages.join(", ") : "None (refusal / safety case)"}
+              </div>
+            </div>
+            <div className="surface-inset p-3.5">
+              <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+                Retrieved pages ({item.scores.retrieval_source === "citations_fallback" ? "via citations" : "raw"})
+              </div>
+              <div className="font-mono-num mt-1.5 text-xs" style={{ color: "var(--color-text-primary)" }}>
+                {retrievedPages.length > 0 ? retrievedPages.join(", ") : "None"}
+              </div>
+            </div>
+          </div>
+
+          {item.scores.judge_reason && (
+            <div className="surface-inset p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
+                  LLM judge evaluation
+                </h3>
+                <span className="font-mono-num text-xs" style={{ color: "var(--color-text-secondary)" }}>
+                  Faithfulness {fmtRatio(item.scores.judge_faithfulness, 2)} · Correctness {fmtRatio(item.scores.judge_correctness, 2)}
+                </span>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
+                {item.scores.judge_reason}
+              </p>
+            </div>
+          )}
+
+          <div>
+            <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
+              Tool trace ({item.tools.length})
+            </h3>
+            {item.tools.length === 0 ? (
+              <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
+                No tools recorded for this turn.
+              </p>
+            ) : (
+              <ol className="mt-2 space-y-2">
+                {item.tools.map((tool, index) => (
+                  <li key={index} className="surface-inset p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono-num text-xs font-medium" style={{ color: "var(--color-text-primary)" }}>
+                        <Wrench className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                        {tool.name}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+                        <Clock className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                        {fmtLatency(tool.duration_ms)}
+                      </span>
+                    </div>
+                    {tool.summary && (
+                      <p className="mt-1.5 text-xs" style={{ color: "var(--color-text-secondary)" }}>
+                        {tool.summary}
+                      </p>
+                    )}
+                    <pre
+                      className="font-mono-num mt-2 overflow-x-auto rounded-md p-2 text-xs"
+                      style={{
+                        backgroundColor: "var(--color-bg-canvas)",
+                        color: "var(--color-text-muted)",
+                      }}
+                    >
+                      {JSON.stringify(tool.input, null, 2)}
+                    </pre>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
+              Citations ({item.citations.length})
+            </h3>
+            {item.citations.length === 0 ? (
+              <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
+                No citations returned.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {item.citations.map((cit) => (
+                  <li key={cit.id} className="surface-inset p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium" style={{ color: "var(--color-text-primary)" }}>
+                        [{cit.id}] {cit.title || cit.kind}
+                      </span>
+                      {cit.url ? (
+                        <a
+                          href={cit.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
+                          style={{ color: "var(--color-accent-solid)" }}
+                        >
+                          <span>
+                            {cit.year ? `FY${String(cit.year).slice(-2)}` : "Source"}
+                            {cit.page ? ` p. ${cit.page}` : ""}
+                          </span>
+                          <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+                          {cit.page ? `p. ${cit.page}` : cit.kind}
+                        </span>
+                      )}
+                    </div>
+                    {cit.excerpt && (
+                      <p className="mt-1.5 text-xs leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
+                        “{cit.excerpt}”
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="surface-inset px-3 py-2.5">
+      <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+        {label}
+      </div>
+      <div className="font-mono-num mt-0.5 text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
+        {value}
+      </div>
+    </div>
+  );
+}

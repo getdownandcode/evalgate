@@ -1,0 +1,288 @@
+import { AlertTriangle, ArrowRight } from "lucide-react";
+import type { CaseRunResult, EvalRunReport } from "../types";
+import {
+  formatAdapterLabel,
+  formatMetricValue,
+  formatThreshold,
+  fmtDateTime,
+  fmtDeltaRatio,
+  fmtLatency,
+  fmtPct,
+  fmtRatio,
+  fmtUsd,
+} from "../lib/format";
+import { MetricChart } from "./MetricChart";
+import { StatusBadge } from "./StatusBadge";
+
+interface GateViewProps {
+  current: EvalRunReport;
+  baseline: EvalRunReport | null;
+  onInspectCase: (item: CaseRunResult) => void;
+}
+
+export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
+  const m = current.metrics;
+  const b = baseline?.metrics ?? null;
+  const worstCaseObj = current.worst_case
+    ? current.cases.find((c) => c.case_id === current.worst_case?.case_id) ?? null
+    : null;
+
+  return (
+    <div className="motion-enter space-y-6">
+      <section
+        className="surface-card p-5"
+        style={{
+          borderColor: current.passed_gate ? "var(--color-pass-border)" : "var(--color-fail-border)",
+          boxShadow: current.passed_gate
+            ? "0 0 0 1px var(--color-pass-border), 0 1px 2px rgba(0,0,0,0.45)"
+            : "0 0 0 1px var(--color-fail-border), 0 1px 2px rgba(0,0,0,0.45)",
+        }}
+        aria-label="Quality gate verdict"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <StatusBadge status={current.passed_gate ? "PASS" : "BLOCKED"} label={current.passed_gate ? "Passed" : "Blocked"} />
+              <span
+                className="font-mono-num border px-2 py-0.5 text-xs"
+                style={{
+                  borderRadius: "var(--radius-badge)",
+                  borderColor: "var(--color-border-hairline)",
+                  color: "var(--color-text-secondary)",
+                }}
+              >
+                {formatAdapterLabel(current.adapter)}
+              </span>
+              <span className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+                {current.total_cases} cases · {fmtDateTime(current.created_at)}
+              </span>
+            </div>
+            <h1
+              className="mt-3 text-2xl font-medium tracking-tight"
+              style={{ color: "var(--color-text-primary)", letterSpacing: "-0.02em", lineHeight: 1.2 }}
+            >
+              {current.label}
+            </h1>
+            <p className="mt-1.5 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
+              {current.passed_gate
+                ? "All required retrieval, tool, citation, safety, and operational gates met baseline thresholds."
+                : "One or more required quality gates regressed below threshold. GitHub Actions blocks merging until fixed."}
+            </p>
+          </div>
+          {current.target_url && (
+            <a
+              href={current.target_url}
+              target="_blank"
+              rel="noreferrer"
+              className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
+              style={{
+                borderRadius: "var(--radius-control)",
+                borderColor: "var(--color-border-hairline)",
+                backgroundColor: "var(--color-bg-elevated)",
+                color: "var(--color-text-primary)",
+              }}
+            >
+              <span>Open target agent</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5" aria-label="Key metrics">
+        <KpiCard
+          label="Recall@5"
+          value={fmtRatio(m.recall_at_5, 2)}
+          delta={fmtDeltaRatio(m.recall_at_5, b?.recall_at_5, 2)}
+          note="min 0.80"
+          failed={m.recall_at_5 !== null && m.recall_at_5 < 0.8}
+        />
+        <KpiCard
+          label="MRR"
+          value={fmtRatio(m.mrr, 2)}
+          delta={fmtDeltaRatio(m.mrr, b?.mrr, 2)}
+          note="min 0.65"
+          failed={m.mrr !== null && m.mrr < 0.65}
+        />
+        <KpiCard
+          label={m.faithfulness !== null ? "Faithfulness" : "Citation accuracy"}
+          value={m.faithfulness !== null ? fmtRatio(m.faithfulness, 2) : fmtPct(m.citation_accuracy, 0)}
+          delta={
+            m.faithfulness !== null
+              ? fmtDeltaRatio(m.faithfulness, b?.faithfulness, 2)
+              : fmtDeltaRatio(m.citation_accuracy, b?.citation_accuracy, 2)
+          }
+          note={m.faithfulness !== null ? "LLM judge" : "deterministic"}
+          failed={
+            m.faithfulness !== null
+              ? m.faithfulness < 0.82
+              : m.citation_accuracy !== null && m.citation_accuracy < 0.8
+          }
+        />
+        <KpiCard
+          label="Correct tool"
+          value={`${m.correct_tool_hits}/${m.correct_tool_total}`}
+          delta={fmtPct(m.correct_tool_rate, 0)}
+          note="min 85%"
+          failed={m.correct_tool_rate !== null && m.correct_tool_rate < 0.85}
+        />
+        <KpiCard
+          label="p95 latency / cost"
+          value={fmtLatency(m.latency_p95_ms)}
+          delta={`${fmtUsd(m.cost_per_query_usd)}/q`}
+          note={m.usage_estimated ? "estimated usage" : "exact usage"}
+          failed={m.latency_p95_ms > 12000 || m.cost_per_query_usd > 0.02}
+        />
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <section className="surface-card overflow-hidden" aria-labelledby="gate-table-heading">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pt-5 pb-3">
+            <h2 id="gate-table-heading" className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
+              Gate comparison
+            </h2>
+            <span className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+              vs {baseline ? baseline.label : "thresholds only"}
+            </span>
+          </div>
+          <div className="scroll-region" tabIndex={0} role="region" aria-label="Gate comparison table">
+            <table className="w-full border-collapse text-start text-sm">
+              <thead>
+                <tr style={{ borderBottom: "1px solid var(--color-border-hairline)", color: "var(--color-text-muted)" }}>
+                  <th scope="col" className="px-5 py-2.5 text-start text-xs font-medium">Metric</th>
+                  <th scope="col" className="px-3 py-2.5 text-end text-xs font-medium">Baseline</th>
+                  <th scope="col" className="px-3 py-2.5 text-end text-xs font-medium">This run</th>
+                  <th scope="col" className="px-3 py-2.5 text-end text-xs font-medium">Gate</th>
+                  <th scope="col" className="px-5 py-2.5 text-end text-xs font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {current.gate_results.map((gate) => (
+                  <tr
+                    key={gate.metric}
+                    style={{ borderBottom: "1px solid var(--color-border-hairline)" }}
+                  >
+                    <td className="px-5 py-3 text-sm" style={{ color: "var(--color-text-primary)" }}>
+                      {gate.label}
+                    </td>
+                    <td className="font-mono-num px-3 py-3 text-end text-xs" style={{ color: "var(--color-text-muted)" }}>
+                      {formatMetricValue(gate.metric, gate.baseline)}
+                    </td>
+                    <td
+                      className="font-mono-num px-3 py-3 text-end text-xs font-medium"
+                      style={{
+                        color:
+                          gate.status === "FAIL"
+                            ? "var(--color-fail-fg)"
+                            : "var(--color-text-primary)",
+                      }}
+                    >
+                      {formatMetricValue(gate.metric, gate.current)}
+                    </td>
+                    <td className="font-mono-num px-3 py-3 text-end text-xs" style={{ color: "var(--color-text-secondary)" }}>
+                      {formatThreshold(gate.metric, gate.mode, gate.threshold)}
+                    </td>
+                    <td className="px-5 py-3 text-end">
+                      <StatusBadge status={gate.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div className="space-y-6">
+          <MetricChart current={current} baseline={baseline} />
+
+          {current.worst_case && (
+            <section
+              className="surface-card p-5"
+              style={{
+                borderColor: "var(--color-fail-border)",
+                boxShadow: "0 0 0 1px var(--color-fail-border), 0 1px 2px rgba(0,0,0,0.45)",
+              }}
+              aria-labelledby="worst-case-heading"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: "var(--color-fail-fg)" }} strokeWidth={1.75} aria-hidden="true" />
+                  <h2 id="worst-case-heading" className="text-sm font-medium" style={{ color: "var(--color-fail-fg)" }}>
+                    Worst case: {current.worst_case.case_id}
+                  </h2>
+                </div>
+                {worstCaseObj && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectCase(worstCaseObj)}
+                    className="pressable border px-2.5 py-1 text-xs font-medium"
+                    style={{
+                      borderRadius: "var(--radius-badge)",
+                      borderColor: "var(--color-border-strong)",
+                      color: "var(--color-text-primary)",
+                      backgroundColor: "var(--color-bg-elevated)",
+                    }}
+                  >
+                    Inspect case
+                  </button>
+                )}
+              </div>
+              <p className="mt-2.5 text-sm" style={{ color: "var(--color-text-primary)" }}>
+                {current.worst_case.question}
+              </p>
+              <p className="font-mono-num mt-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
+                Expected pp.{" "}
+                {current.worst_case.expected_pages.length > 0
+                  ? current.worst_case.expected_pages.join(", ")
+                  : "refusal"}{" "}
+                · Retrieved pp.{" "}
+                {current.worst_case.retrieved_pages.length > 0
+                  ? current.worst_case.retrieved_pages.join(", ")
+                  : "none"}
+              </p>
+              {current.worst_case.failure_reasons.length > 0 && (
+                <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  {current.worst_case.failure_reasons[0]}
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface KpiCardProps {
+  label: string;
+  value: string;
+  delta: string | null;
+  note: string;
+  failed: boolean;
+}
+
+function KpiCard({ label, value, delta, note, failed }: KpiCardProps) {
+  return (
+    <div className="surface-card p-4">
+      <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+        {label}
+      </div>
+      <div className="mt-2 flex items-baseline justify-between gap-2">
+        <span
+          className="font-mono-num text-2xl font-medium tracking-tight"
+          style={{ color: failed ? "var(--color-fail-fg)" : "var(--color-text-primary)" }}
+        >
+          {value}
+        </span>
+        {delta && (
+          <span className="font-mono-num text-xs" style={{ color: "var(--color-text-secondary)" }}>
+            {delta}
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 text-xs" style={{ color: "var(--color-text-muted)" }}>
+        {note}
+      </div>
+    </div>
+  );
+}

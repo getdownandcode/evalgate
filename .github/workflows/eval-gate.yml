@@ -1,0 +1,141 @@
+name: EvalGate CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      adapter:
+        description: Evaluation adapter (mock_good, mock_bad, or http)
+        required: true
+        default: mock_good
+        type: choice
+        options:
+          - mock_good
+          - mock_bad
+          - http
+      label:
+        description: Run label shown in the gate summary
+        required: false
+        default: manual eval run
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: evalgate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Lint and format check
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+
+      - name: Run unit tests
+        run: uv run --no-sync pytest -q
+
+      - name: Run EvalGate quality gate
+        id: evalgate
+        env:
+          EVAL_TARGET_URL: ${{ vars.EVAL_TARGET_URL || 'https://agentic-rag-platform-zeta.vercel.app' }}
+          EVAL_JUDGE_PROVIDER: ${{ vars.EVAL_JUDGE_PROVIDER || 'none' }}
+          EVAL_JUDGE_MODEL: ${{ vars.EVAL_JUDGE_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EVAL_JUDGE_API_BASE: ${{ vars.EVAL_JUDGE_API_BASE || '' }}
+          EVAL_JUDGE_API_KEY: ${{ secrets.EVAL_JUDGE_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_HOST: ${{ vars.LANGFUSE_HOST || 'https://cloud.langfuse.com' }}
+          GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          GITHUB_SHA_SHORT: ${{ github.sha }}
+          GITHUB_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set +e
+          ADAPTER="${{ github.event.inputs.adapter }}"
+          LABEL="${{ github.event.inputs.label }}"
+          if [ -z "$ADAPTER" ]; then
+            ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
+          fi
+          if [ -z "$LABEL" ]; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              LABEL="PR #${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}"
+            else
+              LABEL=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('label','main check'))")
+            fi
+          fi
+          mkdir -p reports
+          uv run --no-sync python -m evalgate run \
+            --adapter "$ADAPTER" \
+            --label "$LABEL" \
+            --baseline web/public/data/baseline.json \
+            --output reports/eval-report.json \
+            --comment-out reports/pr-comment.md
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          if [ -f reports/pr-comment.md ]; then
+            cat reports/pr-comment.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+
+      - name: Post PR gate comment
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('reports/pr-comment.md')) return;
+            const body = fs.readFileSync('reports/pr-comment.md', 'utf8');
+            const marker = '<!-- evalgate-pr-comment -->';
+            const content = `${marker}\n${body}`;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: content,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: content,
+              });
+            }
+
+      - name: Upload eval report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evalgate-report
+          path: reports/
+
+      - name: Enforce quality gate verdict
+        run: |
+          if [ "${{ steps.evalgate.outputs.exit_code }}" != "0" ]; then
+            echo "EvalGate BLOCKED this change. See the gate summary above."
+            exit 1
+          fi
