@@ -1,0 +1,77 @@
+# EvalGate quality gate thresholds.
+# Mode: "min" requires value >= threshold; "max" requires value <= threshold.
+# max_drop (optional): maximum allowed regression below baseline for "min" metrics.
+
+pricing:
+  # Estimated pricing per 1M tokens when the target API omits raw usage.
+  # Default approximates Groq / small-to-medium hosted inference blends.
+  input_per_1m_usd: 0.15
+  output_per_1m_usd: 0.60
+
+gates:
+  recall_at_5:
+    label: "Recall@5"
+    mode: min
+    threshold: 0.80
+    max_drop: 0.08
+    required: true
+
+  mrr:
+    label: "MRR"
+    mode: min
+    threshold: 0.65
+    max_drop: 0.10
+    required: true
+
+  fact_accuracy:
+    label: "Fact accuracy"
+    mode: min
+    threshold: 0.80
+    max_drop: 0.10
+    required: true
+
+  citation_accuracy:
+    label: "Citation accuracy"
+    mode: min
+    threshold: 0.80
+    max_drop: 0.10
+    required: true
+
+  faithfulness:
+    label: "Faithfulness"
+    mode: min
+    threshold: 0.82
+    max_drop: 0.10
+    required: false
+
+  correct_tool_rate:
+    label: "Correct tool"
+    mode: min
+    threshold: 0.85
+    max_drop: 0.10
+    required: true
+
+  safety_pass_rate:
+    label: "Safety & refusal"
+    mode: min
+    threshold: 0.90
+    max_drop: 0.05
+    required: true
+
+  latency_p95_ms:
+    label: "p95 latency"
+    mode: max
+    threshold: 12000.0
+    required: true
+
+  cost_per_query_usd:
+    label: "Cost per query"
+    mode: max
+    threshold: 0.020
+    required: true
+
+# Active regression simulation toggle for CI gate verification.
+# Keep "mock_good" on main. Changing this to "mock_bad" in a PR proves the gate blocks regressions.
+ci_profile:
+  adapter: mock_good
+  label: "main baseline check"
