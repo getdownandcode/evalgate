@@ -64,18 +64,22 @@ jobs:
           LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
           LANGFUSE_HOST: ${{ vars.LANGFUSE_HOST || 'https://cloud.langfuse.com' }}
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          GITHUB_PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          INPUT_ADAPTER: ${{ github.event.inputs.adapter || '' }}
+          INPUT_LABEL: ${{ github.event.inputs.label || '' }}
           GITHUB_SHA_SHORT: ${{ github.sha }}
           GITHUB_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set +e
-          ADAPTER="${{ github.event.inputs.adapter }}"
-          LABEL="${{ github.event.inputs.label }}"
+          ADAPTER="$INPUT_ADAPTER"
+          LABEL="$INPUT_LABEL"
           if [ -z "$ADAPTER" ]; then
             ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
           fi
           if [ -z "$LABEL" ]; then
-            if [ "${{ github.event_name }}" = "pull_request" ]; then
-              LABEL="PR #${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}"
+            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              LABEL="PR #${GITHUB_PR_NUMBER}: ${GITHUB_PR_TITLE}"
             else
               LABEL=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('label','main check'))")
             fi
