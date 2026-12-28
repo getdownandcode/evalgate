@@ -30,13 +30,7 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
   return (
     <div className="motion-enter space-y-6">
       <section
-        className="surface-card p-5"
-        style={{
-          borderColor: current.passed_gate ? "var(--color-pass-border)" : "var(--color-fail-border)",
-          boxShadow: current.passed_gate
-            ? "0 0 0 1px var(--color-pass-border), 0 1px 2px rgba(0,0,0,0.45)"
-            : "0 0 0 1px var(--color-fail-border), 0 1px 2px rgba(0,0,0,0.45)",
-        }}
+        className={`surface-card p-5 ${current.passed_gate ? "surface-card-pass" : "surface-card-fail"}`}
         aria-label="Quality gate verdict"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -197,11 +191,7 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
 
           {current.worst_case && (
             <section
-              className="surface-card p-5"
-              style={{
-                borderColor: "var(--color-fail-border)",
-                boxShadow: "0 0 0 1px var(--color-fail-border), 0 1px 2px rgba(0,0,0,0.45)",
-              }}
+              className="surface-card surface-card-fail p-5"
               aria-labelledby="worst-case-heading"
             >
               <div className="flex items-start justify-between gap-3">

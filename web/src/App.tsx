@@ -86,20 +86,23 @@ export function App() {
     };
   }, [selectedFile]);
 
+  useEffect(() => {
+    const names: Record<TabId, string> = {
+      overview: "Overview",
+      cases: "Cases",
+      safety: "Safety",
+      setup: "Setup",
+    };
+    document.title = `${names[tab]} — EvalGate`;
+  }, [tab]);
+
   return (
     <div className="min-h-dvh" style={{ backgroundColor: "var(--color-bg-canvas)" }}>
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
 
-      <header
-        className="sticky top-0 z-40 border-b backdrop-blur-md"
-        style={{
-          height: "var(--header-height)",
-          backgroundColor: "rgba(10, 10, 12, 0.86)",
-          borderColor: "var(--color-border-hairline)",
-        }}
-      >
+      <header className="header-chrome sticky top-0 z-40 border-b backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <span
@@ -126,6 +129,7 @@ export function App() {
                 <button
                   key={id}
                   type="button"
+                  aria-label={label}
                   aria-current={active ? "page" : undefined}
                   onClick={() => setTab(id)}
                   className="pressable inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"

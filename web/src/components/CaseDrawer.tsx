@@ -11,15 +11,21 @@ interface CaseDrawerProps {
 
 export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!item) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus();
+    };
   }, [item, onClose]);
 
   if (!item) return null;
@@ -38,12 +44,10 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
       aria-modal="true"
       aria-labelledby="drawer-title"
     >
-      <button
-        type="button"
-        aria-label="Close case details"
+      <div
+        aria-hidden="true"
         onClick={onClose}
-        className="absolute inset-0 cursor-default"
-        style={{ backgroundColor: "rgba(0, 0, 0, 0.62)" }}
+        className="backdrop-scrim absolute inset-0"
       />
 
       <div

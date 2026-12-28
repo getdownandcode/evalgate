@@ -181,7 +181,7 @@ export function CasesView({ cases, onInspectCase }: CasesViewProps) {
                 {filtered.map((item) => (
                   <tr
                     key={item.case_id}
-                    className="transition-colors duration-150 hover:bg-white/[0.025]"
+                    className="table-row-hover transition-colors duration-150"
                     style={{ borderBottom: "1px solid var(--color-border-hairline)" }}
                   >
                     <td className="font-mono-num px-4 py-3 text-xs font-medium" style={{ color: "var(--color-accent-solid)" }}>
