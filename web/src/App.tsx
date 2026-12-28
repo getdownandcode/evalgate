@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, ExternalLink, ListChecks, ShieldCheck, Workflow } from "lucide-react";
 import type { CaseRunResult, EvalRunReport, RunIndexEntry } from "./types";
-import { formatAdapterLabel } from "./lib/format";
+import { formatAdapterLabel, fmtDateTime } from "./lib/format";
 import { CaseDrawer } from "./components/CaseDrawer";
 import { CasesView } from "./components/CasesView";
 import { GateView } from "./components/GateView";
@@ -165,7 +165,7 @@ export function App() {
                 >
                   {runs.map((run) => (
                     <option key={run.run_id} value={run.file}>
-                      {run.label} ({formatAdapterLabel(run.adapter)})
+                      {run.label} · {fmtDateTime(run.created_at)} ({run.run_id.slice(-6)})
                     </option>
                   ))}
                 </select>
@@ -210,7 +210,7 @@ export function App() {
               >
                 {runs.map((run) => (
                   <option key={run.run_id} value={run.file}>
-                    {run.label} ({formatAdapterLabel(run.adapter)})
+                    {run.label} · {fmtDateTime(run.created_at)} · {formatAdapterLabel(run.adapter)}
                   </option>
                 ))}
               </select>

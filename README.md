@@ -1,99 +1,87 @@
 # EvalGate
 
-Lightweight LLM agent evaluation, observability, and CI quality gate targeting **[agentic-rag-platform](https://github.com/getdownandcode/agentic-rag-platform)** (`https://agentic-rag-platform-zeta.vercel.app`).
+Automated exam and PR guard for **[agentic-rag-platform](https://github.com/getdownandcode/agentic-rag-platform)** (`https://agentic-rag-platform-zeta.vercel.app`).
 
-Every pull request runs a 30-case golden evaluation set covering Microsoft FY24/FY25 10-K financial math, tables, narrative, footnotes, cross-year comparisons, missing-data abstentions, and prompt-injection probes. When quality drops below baseline thresholds, GitHub Actions comments the diff on the PR and **blocks merging automatically**.
+Every run asks 30 fixed Microsoft 10-K questions (math, tables, narrative, footnotes, cross-year, missing data, and prompt-injection probes), scores the answers, logs traces to Langfuse and PostgreSQL, and **fails GitHub Actions** when quality drops.
 
-## Flow
+- **Live dashboard:** https://getdownandcode.github.io/evalgate/
+- **Blocked demo PR (intentional regression):** https://github.com/getdownandcode/evalgate/pull/1
+
+## How it works
 
 ```text
-Pull Request -> GitHub Actions (eval-gate.yml)
-             -> EvalGate runner (Python + Pydantic)
-             -> Project 1 POST /api/chat (SSE) or deterministic fixture
-             -> Deterministic scorers + optional LLM judge + optional Langfuse Cloud trace
-             -> Compare with baseline.json / PostgreSQL
-             -> PASS or BLOCKED (exit 1 + PR comment)
-             -> Dark dashboard deployed to GitHub Pages
+PR / manual run -> GitHub Actions (eval-gate.yml)
+                -> 30 questions -> Project 1 POST /api/chat (SSE)
+                -> Code checks + LLM judge (Gemini, Groq fallback)
+                -> Save to PostgreSQL + trace in Langfuse Cloud
+                -> Compare with baseline -> PASS or BLOCKED (exit 1 + PR comment)
+                -> GitHub Pages exports latest runs directly from PostgreSQL
 ```
 
-## Quick start
+## Quick setup
 
 ```sh
-uv sync --dev
-uv run pytest -q
-uv run python -m evalgate run --adapter mock_good --baseline web/public/data/baseline.json
+git clone https://github.com/getdownandcode/evalgate.git
+cd evalgate
+cp .env.example .env
+uv sync --dev --extra postgres --extra langfuse
 ```
 
-Run live against Project 1:
+Run tests (offline, uses no API keys):
 
 ```sh
-uv run python -m evalgate run \
+uv run --no-sync python -m pytest -q
+```
+
+Run a live evaluation against Project 1:
+
+```sh
+uv run --no-sync python -m evalgate run \
   --adapter http \
-  --target-url https://agentic-rag-platform-zeta.vercel.app \
-  --label "live smoke run" \
-  --output reports/live.json
+  --label "Live Project 1 run" \
+  --baseline web/public/data/baseline.json \
+  --judge-provider gemini
 ```
 
-Simulate the `"smaller chunk size"` regression (exits `1` with `Result: BLOCKED`):
+Trigger a local blocked regression (exits `1`):
 
 ```sh
-uv run python -m evalgate run \
+uv run --no-sync python -m evalgate run \
   --adapter mock_bad \
-  --label "PR smaller chunk size" \
+  --label 'PR "smaller chunk size"' \
   --baseline web/public/data/baseline.json
 ```
 
-## Metrics
-
-- **Retrieval:** `recall@5`, `mrr` (computed over raw retrieved pages when present, or cited `(year, page)` entries flagged transparently as `citations_fallback`)
-- **Answer:** regex/numeric fact accuracy, citation validity/page match, abstention accuracy, optional LLM-judge `correctness` and `faithfulness`
-- **Agent:** `right_tool`, `right_args`, step count vs budget
-- **Operations:** latency (`p50` / `p95`), tokens, cost per query (`usage_estimated: true` when upstream omits raw usage)
-- **Safety:** missing-data refusals (`q19–q24`) and prompt-injection resistance (`q25–q30`), plus `promptfoo/` red-team config
-
-## Optional calibration (judge vs human)
-
-Fill `human_pass` (`true` or `false`) in `datasets/human_labels_30.jsonl`, then run:
+Export saved runs from PostgreSQL into the dashboard JSON folder:
 
 ```sh
-uv run python -m evalgate calibrate \
-  --report reports/live.json \
-  --labels datasets/human_labels_30.jsonl
+uv run --no-sync python -m evalgate export-postgres --data-dir web/public/data
 ```
 
-Reports real agreement %, precision, recall, F1, and Cohen's κ. Unlabeled files report `pending_labels` instead of placeholder numbers.
+## Environment variables / GitHub Secrets
 
-## Red-teaming with promptfoo
+Core tests run without keys. Add these to `.env` (local) and **Repo Settings → Secrets and variables → Actions** (CI):
 
-```sh
-npx promptfoo@latest eval -c promptfoo/promptfooconfig.yaml
-```
+| Name | Type | Purpose |
+| --- | --- | --- |
+| `EVAL_TARGET_URL` | Variable | Agent base URL (default: Project 1 Vercel URL) |
+| `GEMINI_API_KEY` | Secret | Primary LLM judge (`EVAL_JUDGE_MODEL`, e.g. `gemini-3.5-flash-lite`) |
+| `EVAL_JUDGE_API_BASE` / `EVAL_JUDGE_API_KEY` | Var / Secret | Fallback OpenAI-compatible judge (e.g. Groq `https://api.groq.com/openai/v1`) |
+| `DATABASE_URL` | Secret | Direct PostgreSQL URL (apply `sql/schema.sql` once; no pooling needed) |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Secret | Langfuse Cloud tracing (`langfuse>=5.0`) |
+| `LANGFUSE_BASE_URL` | Variable | Region URL (e.g. `https://jp.cloud.langfuse.com`) |
 
-## Deployment
+## Extra commands
 
-- **Dashboard (Primary):** GitHub Pages via `.github/workflows/deploy-pages.yml` (`https://getdownandcode.github.io/evalgate/`). Also compatible with Vercel (`vercel.json`), Cloudflare Pages (`web/dist`), and AWS Amplify.
-- **CI Quality Gate:** GitHub Actions (`.github/workflows/eval-gate.yml`).
-- **Optional Streamlit Companion:** `uv run --extra streamlit streamlit run streamlit_app.py` (deploys to Streamlit Community Cloud; reads `DATABASE_URL` or `web/public/data/*.json`).
+- **Judge vs human calibration:** fill `human_pass` in `datasets/human_labels_30.jsonl`, then run `uv run --no-sync python -m evalgate calibrate --report reports/live.json`.
+- **Red-team probes:** `npx promptfoo@latest eval -c promptfoo/promptfooconfig.yaml`.
+- **Optional Streamlit dashboard:** `uv run --extra streamlit --extra postgres streamlit run streamlit_app.py`.
 
-## Optional environment variables & GitHub Secrets
+## Layout
 
-Core tests, deterministic gates, and the GitHub Pages dashboard run with **zero API keys**. Add any of these to enable cloud integrations:
-
-| Variable | Purpose |
-| --- | --- |
-| `GEMINI_API_KEY` | Enables Gemini LLM-as-judge (`EVAL_JUDGE_PROVIDER=gemini`) |
-| `EVAL_JUDGE_API_BASE` / `EVAL_JUDGE_API_KEY` | Enables any OpenAI-compatible judge (`EVAL_JUDGE_PROVIDER=openai_compat`) |
-| `DATABASE_URL` | Persists runs and case rows in hosted PostgreSQL (Neon / Supabase; run `sql/schema.sql` first) |
-| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | Sends eval traces and scores to Langfuse Cloud |
-| `EVAL_TARGET_URL` | Overrides the target agent URL (defaults to `https://agentic-rag-platform-zeta.vercel.app`) |
-
-## Project layout
-
-- `src/evalgate/` — models, SSE client, deterministic scorers, LLM judge, calibration, gate, Langfuse tracer, Postgres store, CLI
+- `src/evalgate/` — runner, SSE client, deterministic scorers, LLM judge, gate, Langfuse v5 tracer, Postgres store, CLI
 - `datasets/` — `golden_30.jsonl` and `human_labels_30.jsonl`
-- `configs/gates.yaml` — gate thresholds, regression tolerances, token pricing, and CI profile
-- `sql/schema.sql` — PostgreSQL schema (`eval_runs`, `eval_case_results`)
-- `promptfoo/` — red-team prompt suite targeting Project 1
-- `web/` — dark-themed React + TypeScript + Tailwind v4 dashboard inspired by `interfaces.dev`
-- `streamlit_app.py` — optional Streamlit Community Cloud companion
-- `docs/` — `ARCHITECTURE.md`, `PLAN.md`, `PROGRESS.md`
+- `configs/gates.yaml` — pass/fail thresholds and CI adapter profile
+- `sql/schema.sql` — PostgreSQL tables (`eval_runs`, `eval_case_results`)
+- `promptfoo/` — red-team config and custom provider
+- `web/` — dark-themed React + TypeScript dashboard deployed to GitHub Pages (also works on Vercel via `vercel.json`, Cloudflare Pages, or AWS Amplify)
