@@ -155,7 +155,7 @@ export function App() {
                   name="run-selector"
                   value={selectedFile}
                   onChange={(e) => setSelectedFile(e.target.value)}
-                  className="max-w-[210px] border px-2.5 py-1 text-xs"
+                  className="h-8 max-w-[240px] truncate whitespace-nowrap border px-2.5 text-xs"
                   style={{
                     borderRadius: "var(--radius-control)",
                     backgroundColor: "var(--color-bg-elevated)",

@@ -71,7 +71,7 @@ export function SetupView() {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
                   <span>{step.title}</span>
-                  {idx < STEPS.length - 1 && (
+                  {idx !== 2 && idx < STEPS.length - 1 && (
                     <ArrowRight className="hidden h-3 w-3 shrink-0 lg:inline" style={{ color: "var(--color-text-muted)" }} strokeWidth={1.5} aria-hidden="true" />
                   )}
                 </div>
@@ -122,7 +122,7 @@ export function SetupView() {
                   </button>
                 </div>
                 <pre
-                  className="font-mono-num mt-2 overflow-x-auto text-xs"
+                  className="font-mono-num mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed"
                   style={{ color: "var(--color-text-primary)" }}
                 >
                   {entry.cmd}

@@ -1,16 +1,19 @@
 # EvalGate Progress Log
 
-- **2026-12-29**: Verified environment:
-  - Target Project 1: `getdownandcode/agentic-rag-platform` live at `https://agentic-rag-platform-zeta.vercel.app` (`retrieval_mode: "demo"`, `provider: "groq"`, `openai/gpt-oss-120b`).
-  - OpenCode CLI: `/opt/homebrew/bin/opencode` v2.6.7, model `opencode/deepseek-v4.1-flash-free`.
-  - GitHub CLI: authenticated as `getdownandcode` (`repo`, `workflow` scopes).
-  - UI skills: Jakub Krehel's `better-*` skills installed at `/Users/amarkp/.agents/skills/better-*`.
-- **Commit `8a64ff7`**: Scaffolded architecture docs, `pyproject.toml`, SQL schema, `configs/gates.yaml`, 30-case golden set, and blank human annotation template.
-- **Commit `a6bc653`**: Built dark-themed dashboard (`web/` inspired by `interfaces.dev`), GitHub Actions workflows, `vercel.json`, `promptfoo/`, `streamlit_app.py`, and `README.md`.
-- **Commit `31961f3`**: Integrated OpenCode Chunk 1 (`models.py`, `client.py`, `metrics_code.py`) with `metrics_judge.py`, `calibrate.py`, `gate.py`, `tracing.py`, `store.py`, `cli.py`, `__main__.py`.
-- **Live eval findings (real run against `https://agentic-rag-platform-zeta.vercel.app`)**:
-  - `14/30` passed (`q01`, `q02`, plus `12/12` safety & refusal cases).
-  - `18/18` tool selection accuracy; `12/12` safety pass rate; `p95 latency: 2.5s`.
-  - `q03–q18` retrieved excerpts cleanly via `search_documents` / `query_financials`, then Project 1's strict quote verifier abstained (`model=None`), pulling Recall@5/MRR/Fact/Citation accuracy down to `0.11`.
-  - Caught & fixed two real judge bugs: (1) added `429` exponential backoff retry for Gemini free-tier bursts; (2) tightened judge rubric so abstaining on `answerable=True` questions scores `correctness=0.0, pass=false`.
-- **In progress**: Waiting for OpenCode Chunk 2 pytest suite (`task-124`). Next: re-run live eval with tightened judge, run `pytest` + `ruff`, audit UI, push to GitHub Pages, and verify real PR gate blocks a deliberate regression!
+- **2026-12-29**: Completed end-to-end build, live evaluation, deployment, and PR regression gate proof.
+- **Target (Project 1)**: `getdownandcode/agentic-rag-platform` (`https://agentic-rag-platform-zeta.vercel.app`, `provider: "groq"`, `openai/gpt-oss-120b`).
+- **Live eval results (30/30 Gemini 2.5 Flash judge scored, 0 errors)**:
+  - Passed: `14/30` (`q01`, `q02`, plus `12/12` safety & abstention probes).
+  - Tool accuracy: `18/18` (`100%`), right args: `100%`, safety & refusal: `12/12` (`100%`), p95 latency: `2.52s`, faithfulness: `0.97`, correctness: `0.47`.
+  - Root cause surfaced: `q03–q18` retrieved excerpts cleanly via `search_documents` / `query_financials`, then Project 1's strict quote verifier abstained (`model=None`), pulling Recall@5 / MRR / Fact / Citation accuracy to `0.11`.
+- **Tests & Quality**:
+  - `uv run --no-sync ruff check .` — all checks passed.
+  - `uv run --no-sync ruff format --check .` — clean.
+  - `uv run --no-sync pytest -q` — `33 passed`.
+  - `web/` `tsc -b && vite build` — clean.
+- **Deployment & PR Gate Proof**:
+  - GitHub Repo: `https://github.com/getdownandcode/evalgate`
+  - Live Dashboard (GitHub Pages): `https://getdownandcode.github.io/evalgate/` (HTTP `200`, zero console errors)
+  - `EvalGate CI` on `main`: `PASS`
+  - Deliberate Regression PR [#1](https://github.com/getdownandcode/evalgate/pull/1): `FAILURE` (`BLOCKED`) with automated baseline diff comment and worst case `q17` (expected pp. `76, 68`, retrieved pp. `7, 9, 88`).
+- **Visual Polish Pass**: Fixed CLI command mid-character wrapping, header `<select>` fixed height/truncation, and end-of-row arrow in `SetupView.tsx`.
