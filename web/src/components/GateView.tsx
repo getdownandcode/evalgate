@@ -63,23 +63,42 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
                 : "One or more required quality gates regressed below threshold. GitHub Actions blocks merging until fixed."}
             </p>
           </div>
-          {current.target_url && (
-            <a
-              href={current.target_url}
-              target="_blank"
-              rel="noreferrer"
-              className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
-              style={{
-                borderRadius: "var(--radius-control)",
-                borderColor: "var(--color-border-hairline)",
-                backgroundColor: "var(--color-bg-elevated)",
-                color: "var(--color-text-primary)",
-              }}
-            >
-              <span>Open target agent</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {current.langfuse_trace_url && (
+              <a
+                href={current.langfuse_trace_url}
+                target="_blank"
+                rel="noreferrer"
+                className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
+                style={{
+                  borderRadius: "var(--radius-control)",
+                  borderColor: "var(--color-border-strong)",
+                  backgroundColor: "var(--color-accent-subtle)",
+                  color: "var(--color-accent-solid)",
+                }}
+              >
+                <span>View Langfuse trace</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              </a>
+            )}
+            {current.target_url && (
+              <a
+                href={current.target_url}
+                target="_blank"
+                rel="noreferrer"
+                className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
+                style={{
+                  borderRadius: "var(--radius-control)",
+                  borderColor: "var(--color-border-hairline)",
+                  backgroundColor: "var(--color-bg-elevated)",
+                  color: "var(--color-text-primary)",
+                }}
+              >
+                <span>Open target agent</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              </a>
+            )}
+          </div>
         </div>
       </section>
 

@@ -221,11 +221,11 @@ def format_markdown_comment(report: EvalRunReport, baseline: EvalRunReport | Non
         if wc.failure_reasons:
             lines.append(f"_{wc.failure_reasons[0]}_")
 
-    lines.extend(
-        [
-            "",
-            f"_Adapter: `{report.adapter}` · Usage estimated: `{report.metrics.usage_estimated}` · "
-            f"Judge enabled: `{report.judge_enabled}`_",
-        ]
+    footer = (
+        f"_Adapter: `{report.adapter}` · Usage estimated: `{report.metrics.usage_estimated}` · "
+        f"Judge enabled: `{report.judge_enabled}`_"
     )
+    if report.langfuse_trace_url:
+        footer += f" · [View trace in Langfuse]({report.langfuse_trace_url})"
+    lines.extend(["", footer])
     return "\n".join(lines)

@@ -68,6 +68,18 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                 {formatCategoryLabel(item.category)}
               </span>
               <StatusBadge status={item.passed ? "PASS" : "FAIL"} />
+              {item.langfuse_trace_url && (
+                <a
+                  href={item.langfuse_trace_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
+                  style={{ color: "var(--color-accent-solid)" }}
+                >
+                  <span>View Langfuse trace</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                </a>
+              )}
             </div>
             <h2
               id="drawer-title"
