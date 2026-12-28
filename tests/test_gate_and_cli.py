@@ -134,6 +134,7 @@ def test_cli_main_returns_gate_exit_code(
     expected_rc: int,
     verdict: str,
 ) -> None:
+    monkeypatch.setattr("evalgate.cli._load_dotenv", lambda *_: None)
     for key in (
         "DATABASE_URL",
         "LANGFUSE_PUBLIC_KEY",

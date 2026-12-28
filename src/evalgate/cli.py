@@ -37,7 +37,7 @@ DEFAULT_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 
 def _load_dotenv(path: Path = Path(".env")) -> None:
     """Populate unset env vars from a local .env file before initializing clients."""
-    if not path.is_file():
+    if os.getenv("PYTEST_CURRENT_TEST") or not path.is_file():
         return
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
