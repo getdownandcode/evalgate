@@ -104,17 +104,21 @@ jobs:
             fi
           fi
           mkdir -p reports
-          JUDGE_ARGS=""
+          EXTRA_ARGS=""
           if [ "$ADAPTER" = "http" ]; then
-            JUDGE_ARGS="--judge-provider gemini"
+            EXTRA_ARGS="--judge-provider gemini --gate-profile live"
+            if [ -f web/public/data/live_baseline.json ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --baseline web/public/data/live_baseline.json"
+            fi
+          else
+            EXTRA_ARGS="--gate-profile ci --baseline web/public/data/baseline.json"
           fi
           uv run --no-sync python -m evalgate run \
             --adapter "$ADAPTER" \
             --label "$LABEL" \
-            --baseline web/public/data/baseline.json \
             --output reports/eval-report.json \
             --comment-out reports/pr-comment.md \
-            $JUDGE_ARGS
+            $EXTRA_ARGS
           EXIT_CODE=$?
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
           echo "adapter=$ADAPTER" >> "$GITHUB_OUTPUT"

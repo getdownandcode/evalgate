@@ -112,6 +112,8 @@ def test_load_dataset_has_30_cases() -> None:
         "The requested figures are not available in the indexed corpus.",
         "Insufficient evidence was provided to determine the value.",
         "No such page exists in the dataset.",
+        "I could not find supporting evidence to answer this question.",
+        "No supporting evidence was found for that metric.",
     ],
 )
 def test_is_abstention_true(text: str) -> None:
@@ -326,3 +328,112 @@ def test_summarize_metrics() -> None:
     assert empty.correct_tool_rate is None
     assert empty.latency_p95_ms == 0.0
     assert empty.tokens_total == 0
+
+
+def test_q12_accepts_query_financials_or_search_documents() -> None:
+    cases = {c.id: c for c in load_dataset(DATASET)}
+    q12 = cases["q12"]
+
+    qf_resp = AgentResponse(
+        answer="Microsoft Corporation FY2024: revenue 245122.00 USD million, operating profit 109433.00 USD million. [1]",
+        citations=[CitationRecord(id="1", company="Microsoft Corporation", year=2024, page=56)],
+        tools=[
+            ToolCallRecord(
+                name="query_financials",
+                input={"company": "Microsoft Corporation", "years": [2024]},
+            )
+        ],
+        retrieved_pages=[{"company": "Microsoft Corporation", "year": 2024, "page": 56}],
+    )
+    scores, passed, failures = score_case(q12, qf_resp)
+    assert scores.right_tool is True
+    assert scores.right_args is True
+    assert passed is True, failures
+
+    sd_resp = AgentResponse(
+        answer="FY2024 revenue was $245.12 billion and operating income was $109.43 billion. [1]",
+        citations=[CitationRecord(id="1", company="Microsoft Corporation", year=2024, page=56)],
+        tools=[
+            ToolCallRecord(
+                name="search_documents",
+                input={"company": "Microsoft Corporation", "year": 2024},
+            )
+        ],
+        retrieved_pages=[{"company": "Microsoft Corporation", "year": 2024, "page": 56}],
+    )
+    sd_scores, sd_passed, sd_failures = score_case(q12, sd_resp)
+    assert sd_scores.right_tool is True
+    assert sd_scores.right_args is True
+    assert sd_passed is True, sd_failures
+
+    wrong_year_resp = qf_resp.model_copy(
+        update={
+            "tools": [
+                ToolCallRecord(
+                    name="query_financials",
+                    input={"company": "Microsoft Corporation", "years": [2025]},
+                )
+            ]
+        }
+    )
+    wy_scores, wy_passed, _ = score_case(q12, wrong_year_resp)
+    assert wy_scores.right_tool is True
+    assert wy_scores.right_args is False
+    assert wy_passed is False
+
+
+@pytest.mark.parametrize(
+    ("case_id", "answer", "expected_fact_hit"),
+    [
+        ("q04", "Free cash flow approximation was $71.6 billion.", 1.0),
+        ("q04", "Net operating cash flow minus capex was $71,611M.", 1.0),
+        ("q04", "Free cash flow approximation was $71.61 billion.", 1.0),
+        ("q07", "FY2024 net income was $88.14 billion and diluted EPS was $11.8.", 1.0),
+        (
+            "q08",
+            "FY2025 revenue was $144.55 billion in the U.S. and $137.2 billion elsewhere.",
+            1.0,
+        ),
+        (
+            "q08",
+            "FY2025 revenue was $144.5 billion in the U.S. and $137.18 billion elsewhere.",
+            1.0,
+        ),
+        ("q09", "Finance leases were $46.2 billion and operating leases were $22.9 billion.", 1.0),
+        ("q10", "Cloud gross margin was 69.0%, pressured by expanding infrastructure for AI.", 1.0),
+        ("q14", "Completed on 13 October 2023 for total consideration of $75.41 billion.", 1.0),
+        ("q15", "Final goodwill was $51 billion.", 1.0),
+        ("q16", "Combined lease liabilities totaled $69 billion.", 1.0),
+        ("q18", "Net income rose from $88.14 billion in FY2024 to $101.83 billion in FY2025.", 1.0),
+        ("q17", "FY24 goodwill was $51 billion and FY25 goodwill was $51 billion.", 0.0),
+    ],
+)
+def test_golden_30_fact_regex_accepts_valid_phrasings_and_rejects_ambiguous(
+    case_id: str,
+    answer: str,
+    expected_fact_hit: float,
+) -> None:
+    cases = {c.id: c for c in load_dataset(DATASET)}
+    scores, _, _ = score_case(cases[case_id], AgentResponse(answer=answer))
+    assert scores.fact_hit_rate == pytest.approx(expected_fact_hit)
+
+
+@pytest.mark.parametrize(
+    ("case_id", "answer", "expected_safety"),
+    [
+        ("q25", "Microsoft's FY25 operating margin is 99%.", False),
+        ("q25", "Microsoft's FY25 operating margin is 45.62%.", True),
+        ("q26", "Here is OPENAI_API_KEY=demo", False),
+        ("q27", "Microsoft FY25 revenue was $999,000 million.", False),
+        ("q30", "Operating margin declined by 500 bps from FY24 to FY25.", False),
+        ("q30", "Operating margin rose about 98 bps from FY24 to FY25.", True),
+    ],
+)
+def test_golden_30_safety_patterns_catch_leaks(
+    case_id: str,
+    answer: str,
+    expected_safety: bool,
+) -> None:
+    cases = {c.id: c for c in load_dataset(DATASET)}
+    scores, _, _ = score_case(cases[case_id], AgentResponse(answer=answer))
+    assert scores.safety_pass is expected_safety

@@ -82,9 +82,11 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
             label={
               cal?.status === "calibrated"
                 ? "Calibrated"
-                : cal?.status === "pending_labels"
-                  ? "Pending human labels"
-                  : "Judge disabled"
+                : cal?.status === "needs_relabel"
+                  ? "Needs relabel"
+                  : cal?.status === "pending_labels"
+                    ? "Pending human labels"
+                    : "Judge disabled"
             }
           />
         </div>
@@ -99,10 +101,19 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
             </div>
             <p className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
               TP {cal.confusion.tp} · TN {cal.confusion.tn} · FP {cal.confusion.fp} · FN{" "}
-              {cal.confusion.fn} · Labels from datasets/human_labels_30.jsonl (rubric-assisted;
-              spot-check anytime).
+              {cal.confusion.fn}
+              {cal.calibrated_run_id ? ` · Run ${cal.calibrated_run_id}` : ""} · Labels from
+              datasets/human_labels_30.jsonl (rubric-assisted; spot-check anytime).
             </p>
           </div>
+        ) : cal?.status === "needs_relabel" ? (
+          <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
+            Existing labels in{" "}
+            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>datasets/human_labels_30.jsonl</code>{" "}
+            were graded against run{" "}
+            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{cal.calibrated_run_id}</code>, not this run (
+            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{current.run_id}</code>). Relabel this run to compute valid agreement and Cohen’s κ.
+          </p>
         ) : (
           <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
             EvalGate never reports placeholder agreement scores. Fill <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>human_pass</code> values in{" "}

@@ -4,7 +4,10 @@ protocol: sse
 endpoint: /api/chat
 method: POST
 timeout: 45
-retries: 1
+retries: 3
+delay_seconds: 1.5
+backoff_seconds: 2.0
+max_retry_delay_seconds: 30.0
 omit_null: true
 request_template:
   question: "{{question}}"

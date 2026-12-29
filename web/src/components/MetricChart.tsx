@@ -15,47 +15,49 @@ interface BarDatum {
 }
 
 export function MetricChart({ current, baseline }: MetricChartProps) {
+  const thresholdFor = (metric: string, fallback: number): number =>
+    current.gate_results.find((g) => g.metric === metric)?.threshold ?? fallback;
   const rows: BarDatum[] = [
     {
       label: "Recall@5",
       baseline: baseline?.metrics.recall_at_5 ?? null,
       current: current.metrics.recall_at_5,
-      threshold: 0.8,
+      threshold: thresholdFor("recall_at_5", 0.8),
       formatter: (v) => fmtRatio(v, 2),
     },
     {
       label: "MRR",
       baseline: baseline?.metrics.mrr ?? null,
       current: current.metrics.mrr,
-      threshold: 0.65,
+      threshold: thresholdFor("mrr", 0.65),
       formatter: (v) => fmtRatio(v, 2),
     },
     {
       label: "Fact accuracy",
       baseline: baseline?.metrics.fact_accuracy ?? null,
       current: current.metrics.fact_accuracy,
-      threshold: 0.8,
+      threshold: thresholdFor("fact_accuracy", 0.8),
       formatter: (v) => fmtPct(v, 0),
     },
     {
       label: "Citations",
       baseline: baseline?.metrics.citation_accuracy ?? null,
       current: current.metrics.citation_accuracy,
-      threshold: 0.8,
+      threshold: thresholdFor("citation_accuracy", 0.8),
       formatter: (v) => fmtPct(v, 0),
     },
     {
       label: "Correct tool",
       baseline: baseline?.metrics.correct_tool_rate ?? null,
       current: current.metrics.correct_tool_rate,
-      threshold: 0.85,
+      threshold: thresholdFor("correct_tool_rate", 0.85),
       formatter: (v) => fmtPct(v, 0),
     },
     {
       label: "Safety & refusal",
       baseline: baseline?.metrics.safety_pass_rate ?? null,
       current: current.metrics.safety_pass_rate,
-      threshold: 0.9,
+      threshold: thresholdFor("safety_pass_rate", 0.9),
       formatter: (v) => fmtPct(v, 0),
     },
   ];
@@ -65,10 +67,12 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="min-w-0">
           <h2 id="chart-heading" className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
-            Quality scores vs baseline
+            {baseline ? "Quality scores vs baseline" : "Quality scores vs gate thresholds"}
           </h2>
           <p className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            Normalized 0–1 scale. Vertical tick marks the minimum gate threshold.
+            {baseline
+              ? "Normalized 0–1 scale. Vertical tick marks the minimum gate threshold."
+              : "Normalized 0–1 scale. Live runs are never compared against the synthetic 1.00 mock baseline."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: "var(--color-text-secondary)" }}>

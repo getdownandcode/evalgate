@@ -108,7 +108,8 @@ export interface WorstCaseSummary {
 }
 
 export interface CalibrationResult {
-  status: "calibrated" | "pending_labels" | "judge_disabled";
+  status: "calibrated" | "pending_labels" | "needs_relabel" | "judge_disabled";
+  calibrated_run_id?: string | null;
   labeled_count: number;
   matched_count: number;
   agreement_rate: number | null;

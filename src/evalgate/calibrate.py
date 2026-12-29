@@ -8,11 +8,12 @@ from pathlib import Path
 from evalgate.models import CalibrationResult, CaseRunResult
 
 
-def load_human_labels(path: Path) -> dict[str, bool]:
-    """Load non-null human_pass boolean labels keyed by case ID."""
+def load_human_labels_with_run_id(path: Path) -> tuple[dict[str, bool], str | None]:
+    """Load non-null human_pass labels and the run ID they were calibrated against."""
     labels: dict[str, bool] = {}
+    run_ids: set[str] = set()
     if not path.is_file():
-        return labels
+        return labels, None
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line:
@@ -22,6 +23,19 @@ def load_human_labels(path: Path) -> dict[str, bool]:
         verdict = row.get("human_pass")
         if case_id and isinstance(verdict, bool):
             labels[case_id] = verdict
+            raw_run_id = row.get("calibrated_run_id")
+            if isinstance(raw_run_id, str) and raw_run_id.strip():
+                run_ids.add(raw_run_id.strip())
+    if len(run_ids) == 1:
+        return labels, next(iter(run_ids))
+    if len(run_ids) > 1:
+        return labels, ",".join(sorted(run_ids))
+    return labels, None
+
+
+def load_human_labels(path: Path) -> dict[str, bool]:
+    """Load non-null human_pass boolean labels keyed by case ID."""
+    labels, _ = load_human_labels_with_run_id(path)
     return labels
 
 
@@ -29,11 +43,15 @@ def compute_calibration(
     cases: list[CaseRunResult],
     human_labels: dict[str, bool],
     judge_enabled: bool,
+    *,
+    run_id: str | None = None,
+    calibrated_run_id: str | None = None,
 ) -> CalibrationResult:
     """Compare LLM judge verdicts against human labels without fabricating scores."""
     if not human_labels:
         return CalibrationResult(
             status="pending_labels" if judge_enabled else "judge_disabled",
+            calibrated_run_id=calibrated_run_id,
             labeled_count=0,
             matched_count=0,
             agreement_rate=None,
@@ -46,6 +64,20 @@ def compute_calibration(
     if not judge_enabled:
         return CalibrationResult(
             status="judge_disabled",
+            calibrated_run_id=calibrated_run_id,
+            labeled_count=len(human_labels),
+            matched_count=0,
+            agreement_rate=None,
+            cohens_kappa=None,
+            precision=None,
+            recall=None,
+            f1=None,
+            confusion={"tp": 0, "tn": 0, "fp": 0, "fn": 0},
+        )
+    if calibrated_run_id is not None and run_id != calibrated_run_id:
+        return CalibrationResult(
+            status="needs_relabel",
+            calibrated_run_id=calibrated_run_id,
             labeled_count=len(human_labels),
             matched_count=0,
             agreement_rate=None,
@@ -77,6 +109,7 @@ def compute_calibration(
     if n == 0:
         return CalibrationResult(
             status="pending_labels",
+            calibrated_run_id=calibrated_run_id,
             labeled_count=len(human_labels),
             matched_count=0,
             agreement_rate=None,
@@ -101,6 +134,7 @@ def compute_calibration(
 
     return CalibrationResult(
         status="calibrated",
+        calibrated_run_id=calibrated_run_id,
         labeled_count=len(human_labels),
         matched_count=n,
         agreement_rate=round(po, 4),

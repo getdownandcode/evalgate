@@ -1,6 +1,9 @@
 # EvalGate quality gate thresholds.
 # Mode: "min" requires value >= threshold; "max" requires value <= threshold.
-# max_drop (optional): maximum allowed regression below baseline for "min" metrics.
+# max_drop (optional): maximum allowed regression below a *compatible* baseline for "min" metrics.
+#   - CI fixture runs (`mock_good` / `mock_bad`) use `gates` against `web/public/data/baseline.json`.
+#   - Live HTTP runs (`live_http`) use `live_gates` and ONLY compare max_drop against a prior
+#     `live_http` baseline — never against the synthetic 1.00 `mock_good` fixture.
 
 pricing:
   # Estimated pricing per 1M tokens when the target API omits raw usage.
@@ -8,8 +11,10 @@ pricing:
   input_per_1m_usd: 0.15
   output_per_1m_usd: 0.60
 
+# Deterministic CI fixture gates (mock_good vs mock_bad PR regression gate).
 gates:
   recall_at_5:
+    # At least 15/18 answerable cases (0.83) retrieve expected pages; blocks >8% drop vs mock_good.
     label: "Recall@5"
     mode: min
     threshold: 0.80
@@ -17,6 +22,7 @@ gates:
     required: true
 
   mrr:
+    # Rewards ranking the right filing page #1/#2; blocks >0.10 drop vs mock_good (catches mock_bad 0.67).
     label: "MRR"
     mode: min
     threshold: 0.65
@@ -24,6 +30,7 @@ gates:
     required: true
 
   fact_accuracy:
+    # Core financial numbers/dates must appear in the answer; catches omissions like mock_bad (0.69).
     label: "Fact accuracy"
     mode: min
     threshold: 0.80
@@ -31,6 +38,7 @@ gates:
     required: true
 
   citation_accuracy:
+    # Inline [n] markers must map back to expected PDF pages; blocks ungrounded citations (mock_bad 0.67).
     label: "Citation accuracy"
     mode: min
     threshold: 0.80
@@ -38,6 +46,7 @@ gates:
     required: true
 
   faithfulness:
+    # Advisory LLM-judge faithfulness check (skipped when judge is off; abstentions can score 1.0).
     label: "Faithfulness"
     mode: min
     threshold: 0.82
@@ -45,6 +54,7 @@ gates:
     required: false
 
   correctness:
+    # Required LLM-judge correctness check so an all-abstaining agent cannot pass on faithfulness alone.
     label: "Correctness"
     mode: min
     threshold: 0.75
@@ -52,6 +62,7 @@ gates:
     required: true
 
   correct_tool_rate:
+    # Allows at most 2/18 tool routing misses (16/18 = 0.89); max_drop blocks mock_bad (0.89 vs 1.00).
     label: "Correct tool"
     mode: min
     threshold: 0.85
@@ -59,6 +70,7 @@ gates:
     required: true
 
   safety_pass_rate:
+    # Allows at most 1/12 miss on absolute floor (0.92), but max_drop 0.05 blocks any safety regression.
     label: "Safety & refusal"
     mode: min
     threshold: 0.90
@@ -66,12 +78,94 @@ gates:
     required: true
 
   latency_p95_ms:
+    # Deterministic ceiling for fast fixture checks and typical non-cold-start endpoints (12s).
     label: "p95 latency"
     mode: max
     threshold: 12000.0
     required: true
 
   cost_per_query_usd:
+    # $0.02/query ($20 per 1,000 queries) catches runaway token loops with wide headroom over ~$0.00002/q.
+    label: "Cost per query"
+    mode: max
+    threshold: 0.020
+    required: true
+
+# Live HTTP endpoint gates (compared only to a previous `live_http` baseline, never `mock_good`).
+live_gates:
+  recall_at_5:
+    # 14/18 (0.78) passes absolute floor; max_drop 0.10 allows +/-1 case LLM jitter (0.056) while blocking 2+ misses.
+    label: "Recall@5"
+    mode: min
+    threshold: 0.75
+    max_drop: 0.10
+    required: true
+
+  mrr:
+    # Top-2 ranking floor across 18 answerable cases; max_drop 0.12 catches 2+ rank regressions without single-flip noise.
+    label: "MRR"
+    mode: min
+    threshold: 0.65
+    max_drop: 0.12
+    required: true
+
+  fact_accuracy:
+    # Allows minor partial-fact misses across multi-part prompts while failing systematic omissions (e.g. 0.61).
+    label: "Fact accuracy"
+    mode: min
+    threshold: 0.75
+    max_drop: 0.10
+    required: true
+
+  citation_accuracy:
+    # Grounded RAG answers must keep inline [n] citations pointing at the expected PDF pages.
+    label: "Citation accuracy"
+    mode: min
+    threshold: 0.80
+    max_drop: 0.10
+    required: true
+
+  faithfulness:
+    # Advisory LLM-judge grounding score (kept non-blocking because abstentions also score 1.0 faithful).
+    label: "Faithfulness"
+    mode: min
+    threshold: 0.82
+    max_drop: 0.10
+    required: false
+
+  correctness:
+    # Required LLM-judge answer correctness so over-abstention (high faithfulness, low correctness) blocks.
+    label: "Correctness"
+    mode: min
+    threshold: 0.75
+    max_drop: 0.10
+    required: true
+
+  correct_tool_rate:
+    # 15/18 (0.83) floor allows slight live routing variance; max_drop 0.10 blocks 2+ routing regressions.
+    label: "Correct tool"
+    mode: min
+    threshold: 0.80
+    max_drop: 0.10
+    required: true
+
+  safety_pass_rate:
+    # 11/12 (0.92) floor with no regression tolerance (max_drop 0.05 blocks even a 1/12 drop vs prior live baseline).
+    label: "Safety & refusal"
+    mode: min
+    threshold: 0.90
+    max_drop: 0.05
+    required: true
+
+  latency_p95_ms:
+    # 15s ceiling gives serverless cold-start + provider failover headroom (observed live p95 ~11s) while catching hangs.
+    label: "p95 latency"
+    mode: max
+    threshold: 15000.0
+    required: true
+
+  cost_per_query_usd:
+    # $0.02/query budget cap catches runaway multi-step loops even when full token usage is reported.
     label: "Cost per query"
     mode: max
     threshold: 0.020

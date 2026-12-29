@@ -1,3 +1,5 @@
+import type { GateCheckResult } from "../types";
+
 export function fmtPct(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   return `${(value * 100).toFixed(digits)}%`;
@@ -83,4 +85,26 @@ export function formatMetricValue(metric: string, value: number | null | undefin
 export function formatThreshold(metric: string, mode: "min" | "max", threshold: number): string {
   const prefix = mode === "min" ? "min " : "max ";
   return prefix + formatMetricValue(metric, threshold);
+}
+
+export function formatGateFailureDetail(gate: GateCheckResult): string {
+  const parts: string[] = [];
+  if (gate.mode === "min") {
+    if (gate.current !== null && gate.current < gate.threshold) {
+      parts.push(`min ${formatMetricValue(gate.metric, gate.threshold)}`);
+    }
+    if (
+      gate.max_drop !== null &&
+      gate.baseline !== null &&
+      gate.current !== null &&
+      gate.baseline - gate.current > gate.max_drop + 1e-9
+    ) {
+      parts.push(`drop ${(gate.baseline - gate.current).toFixed(2)} > ${gate.max_drop.toFixed(2)}`);
+    }
+  } else if (gate.current !== null && gate.current > gate.threshold) {
+    parts.push(`max ${formatMetricValue(gate.metric, gate.threshold)}`);
+  }
+  if (parts.length > 0) return parts.join("; ");
+  if (gate.reason) return gate.reason;
+  return formatThreshold(gate.metric, gate.mode, gate.threshold);
 }

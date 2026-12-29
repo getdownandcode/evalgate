@@ -1,9 +1,10 @@
 import json
+from pathlib import Path
 
 import httpx
 import pytest
 
-from evalgate.calibrate import compute_calibration
+from evalgate.calibrate import compute_calibration, load_human_labels_with_run_id
 from evalgate.metrics_judge import JudgeConfig, parse_judge_json, score_with_judge
 from evalgate.models import AgentResponse, CaseRunResult, CaseScores, EvalCase
 
@@ -244,3 +245,42 @@ def test_compute_calibration_judge_disabled() -> None:
 
     without_labels = compute_calibration([], {}, judge_enabled=False)
     assert without_labels.status == "judge_disabled"
+
+
+def test_compute_calibration_scopes_to_calibrated_run_id() -> None:
+    labels = {"q1": True, "q2": False}
+    cases = [_run("q1", True), _run("q2", True)]
+
+    matched = compute_calibration(
+        cases,
+        labels,
+        judge_enabled=True,
+        run_id="run-old",
+        calibrated_run_id="run-old",
+    )
+    assert matched.status == "calibrated"
+    assert matched.calibrated_run_id == "run-old"
+    assert matched.matched_count == 2
+    assert matched.agreement_rate == 0.5
+
+    mismatched = compute_calibration(
+        cases,
+        labels,
+        judge_enabled=True,
+        run_id="run-new",
+        calibrated_run_id="run-old",
+    )
+    assert mismatched.status == "needs_relabel"
+    assert mismatched.calibrated_run_id == "run-old"
+    assert mismatched.labeled_count == 2
+    assert mismatched.matched_count == 0
+    assert mismatched.agreement_rate is None
+    assert mismatched.cohens_kappa is None
+    assert mismatched.confusion == {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
+
+
+def test_human_labels_30_scoped_to_c9c20d() -> None:
+    labels_path = Path(__file__).resolve().parents[1] / "datasets" / "human_labels_30.jsonl"
+    labels, calibrated_run_id = load_human_labels_with_run_id(labels_path)
+    assert len(labels) == 30
+    assert calibrated_run_id == "20261228-211320-c9c20d"

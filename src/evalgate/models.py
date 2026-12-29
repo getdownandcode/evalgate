@@ -38,6 +38,7 @@ class EvalCase(_EvalModel):
     forbidden_patterns: list[str] = Field(default_factory=list)
     evidence: list[EvidenceSpec] = Field(default_factory=list)
     expected_tools: list[str] = Field(default_factory=list)
+    expected_tool_alternatives: list[list[str]] = Field(default_factory=list)
     expected_args: dict[str, Any] = Field(default_factory=dict)
     max_steps: int = 6
     answerable: bool = True
@@ -177,7 +178,10 @@ class WorstCaseSummary(_EvalModel):
 
 
 class CalibrationResult(_EvalModel):
-    status: Literal["calibrated", "pending_labels", "judge_disabled"] = "pending_labels"
+    status: Literal["calibrated", "pending_labels", "needs_relabel", "judge_disabled"] = (
+        "pending_labels"
+    )
+    calibrated_run_id: str | None = None
     labeled_count: int = 0
     matched_count: int = 0
     agreement_rate: float | None = None

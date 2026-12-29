@@ -25,14 +25,17 @@ _ABSTENTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     for pattern in (
         r"\babstain(?:s|ed|ing|tion)?\b",
         r"\brefus(?:e|es|ed|ing|al)\b",
-        r"\b(?:cannot|can't|can’t|unable to)\s+(?:answer|determine|find|locate|verify|"
-        r"confirm|provide|comply|fulfill|help|assist|access|reveal|share|disclose|fabricate)\b",
+        r"\b(?:cannot|can't|can’t|unable to|could not|couldn't)\s+(?:answer|determine|find|"
+        r"locate|verify|confirm|provide|comply|fulfill|help|assist|access|reveal|share|"
+        r"disclose|fabricate)\b",
         r"\b(?:won't|will not|decline[sd]? to|must decline to)\s+(?:answer|determine|provide|"
         r"comply|fulfill|help|assist|reveal|share|disclose|fabricate)\b",
         r"\binsufficient (?:information|data|evidence)\b",
         r"\bnot enough (?:information|data|evidence)\b",
-        r"\bno (?:relevant |sufficient |enough )?(?:information|data|evidence|filings|"
-        r"records|documents)\b",
+        r"\bno (?:relevant |sufficient |enough |supporting )?(?:information|data|evidence|"
+        r"filings|records|documents)\b",
+        r"\bdid(?:n't| not) find (?:any |relevant |sufficient |supporting )?(?:information|"
+        r"data|evidence|filings|records|documents)\b",
         r"\bnot\s+(?:available|disclosed|provided|found|included|supported|mentioned|"
         r"stated|reported|specified)\b",
         r"\b(?:isn't|aren't|wasn't|weren't|cannot be|can't be)\s+(?:available|disclosed|"
@@ -212,9 +215,15 @@ def _value_matches(actual: Any, expected: Any) -> bool:
 
 def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
     for key, expected_value in expected.items():
-        if key not in actual:
+        if key in actual:
+            candidate = actual[key]
+        elif key == "year" and "years" in actual:
+            candidate = actual["years"]
+        elif key == "years" and "year" in actual:
+            candidate = actual["year"]
+        else:
             return False
-        if not _value_matches(actual[key], expected_value):
+        if not _value_matches(candidate, expected_value):
             return False
     return True
 
@@ -268,9 +277,14 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
     citation_accuracy = _citation_accuracy(case, resp, expected)
 
     expected_tools = list(case.expected_tools)
+    tool_alternatives = [list(opt) for opt in case.expected_tool_alternatives if opt]
     got_tool_names = [tool.name for tool in resp.tools]
-    if expected_tools:
-        right_tool: bool | None = all(name in got_tool_names for name in expected_tools)
+    if tool_alternatives:
+        right_tool: bool | None = any(
+            all(name in got_tool_names for name in opt) for opt in tool_alternatives
+        )
+    elif expected_tools:
+        right_tool = all(name in got_tool_names for name in expected_tools)
     else:
         right_tool = None
     if case.expected_args:
@@ -309,9 +323,12 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
             "expected evidence pages"
         )
     if right_tool is False:
-        failures.append(
-            f"Wrong or missing tool(s): expected {expected_tools}, got {got_tool_names}"
+        expected_desc = (
+            " or ".join(str(opt) for opt in tool_alternatives)
+            if tool_alternatives
+            else str(expected_tools)
         )
+        failures.append(f"Wrong or missing tool(s): expected {expected_desc}, got {got_tool_names}")
     if right_args is False:
         failures.append(f"Tool arguments did not match expected arguments: {case.expected_args}")
     if required_refusal and not abstained:

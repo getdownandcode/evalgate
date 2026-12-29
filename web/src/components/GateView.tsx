@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowRight } from "lucide-react";
 import type { CaseRunResult, EvalRunReport } from "../types";
 import {
   formatAdapterLabel,
+  formatGateFailureDetail,
   formatMetricValue,
   formatThreshold,
   fmtDateTime,
@@ -26,6 +27,25 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
   const worstCaseObj = current.worst_case
     ? current.cases.find((c) => c.case_id === current.worst_case?.case_id) ?? null
     : null;
+  const thresholdFor = (metric: string, fallback: number): number =>
+    current.gate_results.find((g) => g.metric === metric)?.threshold ?? fallback;
+  const recallMin = thresholdFor("recall_at_5", 0.8);
+  const mrrMin = thresholdFor("mrr", 0.65);
+  const faithMin = thresholdFor("faithfulness", 0.82);
+  const citMin = thresholdFor("citation_accuracy", 0.8);
+  const toolMin = thresholdFor("correct_tool_rate", 0.85);
+  const latMax = thresholdFor("latency_p95_ms", 12000);
+  const costMax = thresholdFor("cost_per_query_usd", 0.02);
+  const hasRecordedLiveBaseline =
+    current.adapter === "live_http" &&
+    current.gate_results.some(
+      (g) => g.mode === "min" && g.baseline !== null && g.max_drop !== null,
+    );
+  const comparisonLabel = baseline
+    ? `vs ${baseline.label} (${formatAdapterLabel(baseline.adapter)})`
+    : hasRecordedLiveBaseline
+      ? "vs recorded baseline"
+      : "thresholds only (no compatible baseline)";
 
   return (
     <div className="motion-enter space-y-6">
@@ -59,8 +79,10 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
             </h1>
             <p className="mt-1.5 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
               {current.passed_gate
-                ? "All required retrieval, tool, citation, safety, and operational gates met baseline thresholds."
-                : "One or more required quality gates regressed below threshold. GitHub Actions blocks merging until fixed."}
+                ? baseline
+                  ? "All required gates met both minimum thresholds and regression limits against the compatible baseline."
+                  : "All required quality gates met live thresholds."
+                : "One or more required quality gates failed. See the Gate column below for the exact failing rule."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -107,15 +129,15 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
           label="Recall@5"
           value={fmtRatio(m.recall_at_5, 2)}
           delta={fmtDeltaRatio(m.recall_at_5, b?.recall_at_5, 2)}
-          note="min 0.80"
-          failed={m.recall_at_5 !== null && m.recall_at_5 < 0.8}
+          note={`min ${fmtRatio(recallMin, 2)}`}
+          failed={m.recall_at_5 !== null && m.recall_at_5 < recallMin}
         />
         <KpiCard
           label="MRR"
           value={fmtRatio(m.mrr, 2)}
           delta={fmtDeltaRatio(m.mrr, b?.mrr, 2)}
-          note="min 0.65"
-          failed={m.mrr !== null && m.mrr < 0.65}
+          note={`min ${fmtRatio(mrrMin, 2)}`}
+          failed={m.mrr !== null && m.mrr < mrrMin}
         />
         <KpiCard
           label={m.faithfulness !== null ? "Faithfulness" : "Citation accuracy"}
@@ -125,26 +147,26 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
               ? fmtDeltaRatio(m.faithfulness, b?.faithfulness, 2)
               : fmtDeltaRatio(m.citation_accuracy, b?.citation_accuracy, 2)
           }
-          note={m.faithfulness !== null ? "LLM judge" : "deterministic"}
+          note={m.faithfulness !== null ? `LLM judge · min ${fmtRatio(faithMin, 2)}` : `deterministic · min ${fmtPct(citMin, 0)}`}
           failed={
             m.faithfulness !== null
-              ? m.faithfulness < 0.82
-              : m.citation_accuracy !== null && m.citation_accuracy < 0.8
+              ? m.faithfulness < faithMin
+              : m.citation_accuracy !== null && m.citation_accuracy < citMin
           }
         />
         <KpiCard
           label="Correct tool"
           value={`${m.correct_tool_hits}/${m.correct_tool_total}`}
           delta={fmtPct(m.correct_tool_rate, 0)}
-          note="min 85%"
-          failed={m.correct_tool_rate !== null && m.correct_tool_rate < 0.85}
+          note={`min ${fmtPct(toolMin, 0)}`}
+          failed={m.correct_tool_rate !== null && m.correct_tool_rate < toolMin}
         />
         <KpiCard
           label="p95 latency / cost"
           value={fmtLatency(m.latency_p95_ms)}
           delta={`${fmtUsd(m.cost_per_query_usd)}/q`}
-          note={m.usage_estimated ? "estimated usage" : "exact usage"}
-          failed={m.latency_p95_ms > 12000 || m.cost_per_query_usd > 0.02}
+          note={`${m.usage_estimated ? "estimated usage" : "exact usage"} · max ${fmtLatency(latMax)}`}
+          failed={m.latency_p95_ms > latMax || m.cost_per_query_usd > costMax}
         />
       </section>
 
@@ -155,7 +177,7 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
               Gate comparison
             </h2>
             <span className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
-              vs {baseline ? baseline.label : "thresholds only"}
+              {comparisonLabel}
             </span>
           </div>
           <div className="scroll-region" tabIndex={0} role="region" aria-label="Gate comparison table">
@@ -193,7 +215,26 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
                       {formatMetricValue(gate.metric, gate.current)}
                     </td>
                     <td className="font-mono-num px-3 py-3 text-end text-xs" style={{ color: "var(--color-text-secondary)" }}>
-                      {formatThreshold(gate.metric, gate.mode, gate.threshold)}
+                      {gate.status === "FAIL" ? (
+                        <div>
+                          <div style={{ color: "var(--color-fail-fg)" }}>
+                            {formatGateFailureDetail(gate)}
+                          </div>
+                          <div className="mt-0.5 text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                            {formatThreshold(gate.metric, gate.mode, gate.threshold)}
+                            {gate.max_drop !== null ? ` · max drop ${gate.max_drop.toFixed(2)}` : ""}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          {formatThreshold(gate.metric, gate.mode, gate.threshold)}
+                          {gate.max_drop !== null && (
+                            <div className="mt-0.5 text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+                              max drop {gate.max_drop.toFixed(2)}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-3 text-end">
                       <StatusBadge status={gate.status} />

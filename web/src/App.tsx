@@ -165,7 +165,7 @@ export function App() {
                 >
                   {runs.map((run) => (
                     <option key={run.run_id} value={run.file}>
-                      {run.label} · {fmtDateTime(run.created_at)} ({run.run_id.slice(-6)})
+                      {run.label} · {formatAdapterLabel(run.adapter)} · {fmtDateTime(run.created_at)} ({run.run_id.slice(-6)})
                     </option>
                   ))}
                 </select>
@@ -238,7 +238,11 @@ export function App() {
         )}
 
         {current && tab === "overview" && (
-          <GateView current={current} baseline={baseline} onInspectCase={setSelectedCase} />
+          <GateView
+            current={current}
+            baseline={current.adapter === "live_http" ? null : baseline}
+            onInspectCase={setSelectedCase}
+          />
         )}
         {current && tab === "cases" && (
           <CasesView cases={current.cases} onInspectCase={setSelectedCase} />

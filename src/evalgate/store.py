@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from evalgate.calibrate import compute_calibration, load_human_labels
+from evalgate.calibrate import compute_calibration, load_human_labels_with_run_id
 from evalgate.models import (
     CaseRunResult,
     CaseScores,
@@ -166,7 +166,9 @@ def export_runs_from_postgres(
         return []
     import psycopg
 
-    human_labels = load_human_labels(labels_path) if labels_path else {}
+    human_labels, calibrated_run_id = (
+        load_human_labels_with_run_id(labels_path) if labels_path else ({}, None)
+    )
 
     question_map: dict[str, tuple[str, str]] = {}
     if dataset_path and dataset_path.is_file():
@@ -263,7 +265,13 @@ def export_runs_from_postgres(
                         if hasattr(row[17], "isoformat")
                         else str(row[17]),
                         cases=cases,
-                        calibration=compute_calibration(cases, human_labels, bool(row[11])),
+                        calibration=compute_calibration(
+                            cases,
+                            human_labels,
+                            bool(row[11]),
+                            run_id=run_id,
+                            calibrated_run_id=calibrated_run_id,
+                        ),
                     )
                 )
 

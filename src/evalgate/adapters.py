@@ -6,7 +6,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +19,7 @@ from evalgate.client import (
     _error_message,
     _parse_citations,
     _parse_tools,
+    _retry_delay_seconds,
     _to_float,
     _to_int,
     parse_sse_frames,
@@ -57,6 +58,9 @@ class AdapterConfig(BaseModel):
     method: Literal["POST", "GET"] = "POST"
     timeout: float = 45.0
     retries: int = 1
+    delay_seconds: float = 0.0
+    backoff_seconds: float = 2.0
+    max_retry_delay_seconds: float = 30.0
     omit_null: bool = True
     headers: dict[str, str] = Field(default_factory=dict)
     request_template: dict[str, Any] = Field(default_factory=lambda: {"question": "{{question}}"})
@@ -233,6 +237,7 @@ def call_adapter_api(
     timeout: float | None = None,
     pricing: Mapping[str, Any] | None = None,
     client: httpx.Client | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> AgentResponse:
     """Invoke any HTTP JSON or SSE agent described by AdapterConfig."""
     endpoint = expand_env_vars(config.endpoint)
@@ -261,6 +266,7 @@ def call_adapter_api(
     owns_client = client is None
     http = client or httpx.Client(timeout=req_timeout)
     attempts = max(1, config.retries + 1)
+    retryable_statuses = {429, 502, 503, 504}
     last_error = ""
     start = time.perf_counter()
 
@@ -272,7 +278,26 @@ def call_adapter_api(
                     resp = http.get(url, params=body, headers=headers, timeout=req_timeout)
                 else:
                     resp = http.post(url, json=body, headers=headers, timeout=req_timeout)
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    retry_after = resp.headers.get("Retry-After")
+                    retry_note = f" (Retry-After: {retry_after.strip()})" if retry_after else ""
+                    snippet = " ".join(resp.text.strip().split())[:200]
+                    last_error = (
+                        f"HTTP {resp.status_code} {resp.reason_phrase}{retry_note}: {snippet}"
+                        if snippet
+                        else f"HTTP {resp.status_code} {resp.reason_phrase}{retry_note}"
+                    )
+                    if resp.status_code in retryable_statuses and attempt + 1 < attempts:
+                        delay = _retry_delay_seconds(
+                            attempt,
+                            retry_after,
+                            backoff_seconds=config.backoff_seconds,
+                            max_retry_delay_seconds=config.max_retry_delay_seconds,
+                        )
+                        if delay is not None:
+                            sleep_fn(delay)
+                            continue
+                    break
                 latency_ms = (time.perf_counter() - start) * 1000.0
                 if config.protocol == "sse":
                     return _parse_sse_with_config(
@@ -302,10 +327,19 @@ def call_adapter_api(
                     latency_ms=latency_ms,
                     pricing=pricing,
                 )
-            except (httpx.HTTPError, ValueError) as exc:
+            except (httpx.TransportError, ValueError) as exc:
                 last_error = f"{exc.__class__.__name__}: {exc}"
-                if attempt + 1 < attempts:
-                    continue
+                if isinstance(exc, httpx.TransportError) and attempt + 1 < attempts:
+                    delay = _retry_delay_seconds(
+                        attempt,
+                        None,
+                        backoff_seconds=config.backoff_seconds,
+                        max_retry_delay_seconds=config.max_retry_delay_seconds,
+                    )
+                    if delay is not None:
+                        sleep_fn(delay)
+                        continue
+                break
         elapsed = (time.perf_counter() - start) * 1000.0
         return _build_response(
             case,

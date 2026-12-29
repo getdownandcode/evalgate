@@ -5,12 +5,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from evalgate.adapters import call_adapter_api, load_adapter_config
-from evalgate.calibrate import compute_calibration, load_human_labels
+from evalgate.calibrate import compute_calibration, load_human_labels_with_run_id
 from evalgate.client import call_chat_api, run_mock_bad, run_mock_good
 from evalgate.gate import (
     evaluate_gates,
@@ -52,6 +53,15 @@ def _load_dotenv(path: Path = Path(".env")) -> None:
             os.environ.setdefault(key, value.strip().strip('"').strip("'"))
 
 
+def _is_compatible_baseline(run_adapter: str, baseline: EvalRunReport | None) -> bool:
+    """Only compare live_http against live_http baselines, and fixtures against fixtures."""
+    if baseline is None:
+        return False
+    run_is_live = run_adapter == "live_http"
+    base_is_live = baseline.adapter == "live_http"
+    return run_is_live == base_is_live
+
+
 def run_evaluation(
     *,
     adapter: str,
@@ -63,13 +73,29 @@ def run_evaluation(
     judge_provider: str | None = None,
     labels_path: Path = DEFAULT_LABELS,
     adapter_config_path: Path | None = None,
+    gate_profile: str = "auto",
     is_baseline: bool = False,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
     cases = load_dataset(dataset_path)
-    gate_configs, pricing = load_gate_config(gates_path)
+    normalized_adapter = "live_http" if adapter == "http" else adapter
+    resolved_profile = (
+        ("live" if normalized_adapter == "live_http" else "ci")
+        if gate_profile == "auto"
+        else gate_profile
+    )
+    gate_configs, pricing = load_gate_config(gates_path, profile=resolved_profile)
     judge_cfg = JudgeConfig.from_env(judge_provider)
-    baseline = load_report_json(baseline_path) if baseline_path else None
+    raw_baseline = load_report_json(baseline_path) if baseline_path else None
+    if raw_baseline is not None and not _is_compatible_baseline(normalized_adapter, raw_baseline):
+        print(
+            f"[evalgate] Ignoring incompatible baseline '{raw_baseline.run_id}' "
+            f"(adapter={raw_baseline.adapter}) for {normalized_adapter} run.",
+            file=sys.stderr,
+        )
+        baseline: EvalRunReport | None = None
+    else:
+        baseline = raw_baseline
     adapter_cfg = (
         load_adapter_config(adapter_config_path)
         if adapter_config_path and adapter_config_path.is_file()
@@ -77,8 +103,10 @@ def run_evaluation(
     )
 
     results: list[CaseRunResult] = []
-    for case in cases:
+    for idx, case in enumerate(cases):
         if adapter == "http":
+            if idx > 0 and adapter_cfg is not None and adapter_cfg.delay_seconds > 0:
+                time.sleep(adapter_cfg.delay_seconds)
             if adapter_cfg is not None:
                 resp = call_adapter_api(
                     target_url, case, adapter_cfg, timeout=timeout, pricing=pricing
@@ -95,6 +123,14 @@ def run_evaluation(
         scores, passed, failure_reasons = score_case(case, resp)
         if judge_cfg.enabled:
             scores = score_with_judge(case, resp, scores, judge_cfg)
+        if adapter == "http":
+            status_tag = f"ERR ({resp.error})" if resp.error else ("PASS" if passed else "FAIL")
+            print(
+                f"[evalgate] [{idx + 1}/{len(cases)}] {case.id} {status_tag} "
+                f"({resp.latency_ms / 1000:.1f}s)",
+                file=sys.stderr,
+                flush=True,
+            )
 
         retrieved_pages = (
             resp.retrieved_pages
@@ -136,8 +172,15 @@ def run_evaluation(
         metrics, baseline.metrics if baseline else None, gate_configs
     )
     worst_case = find_worst_case(results)
-    human_labels = load_human_labels(labels_path)
-    calibration = compute_calibration(results, human_labels, judge_cfg.enabled)
+    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    human_labels, calibrated_run_id = load_human_labels_with_run_id(labels_path)
+    calibration = compute_calibration(
+        results,
+        human_labels,
+        judge_cfg.enabled,
+        run_id=run_id,
+        calibrated_run_id=calibrated_run_id,
+    )
 
     pr_raw = os.getenv("GITHUB_PR_NUMBER", "").strip()
     pr_number = int(pr_raw) if pr_raw.isdigit() else None
@@ -145,7 +188,7 @@ def run_evaluation(
     git_branch = os.getenv("GITHUB_BRANCH", "").strip() or None
 
     report = EvalRunReport(
-        run_id=f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}",
+        run_id=run_id,
         label=label,
         adapter="live_http" if adapter == "http" else adapter,
         target_url=target_url if adapter == "http" else None,
@@ -198,6 +241,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         judge_provider=args.judge_provider,
         labels_path=Path(args.labels),
         adapter_config_path=adapter_cfg_path,
+        gate_profile=args.gate_profile,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
     )
@@ -217,8 +261,14 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     if report is None:
         print(f"Report not found: {args.report}", file=sys.stderr)
         return 2
-    labels = load_human_labels(Path(args.labels))
-    result = compute_calibration(report.cases, labels, report.judge_enabled)
+    labels, calibrated_run_id = load_human_labels_with_run_id(Path(args.labels))
+    result = compute_calibration(
+        report.cases,
+        labels,
+        report.judge_enabled,
+        run_id=report.run_id,
+        calibrated_run_id=calibrated_run_id,
+    )
     print(result.model_dump_json(indent=2))
     return 0
 
@@ -242,14 +292,17 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
 
     entries: list[tuple[str, EvalRunReport]] = []
     if args.include_live:
+        live_baseline = data_dir / "live_baseline.json"
         live, _ = run_evaluation(
             adapter="http",
             label="Live Project 1 run",
             dataset_path=dataset,
             gates_path=gates,
             target_url=target,
-            baseline_path=data_dir / "baseline.json",
+            baseline_path=live_baseline if live_baseline.is_file() else None,
             judge_provider=args.judge_provider,
+            adapter_config_path=DEFAULT_ADAPTER_CONFIG,
+            gate_profile="live",
             timeout=args.timeout,
         )
         entries.append(("live.json", live))
@@ -304,6 +357,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--gates", default=str(DEFAULT_GATES))
     p_run.add_argument("--target-url", default="")
     p_run.add_argument("--baseline", default="")
+    p_run.add_argument(
+        "--gate-profile",
+        choices=["auto", "ci", "live"],
+        default="auto",
+        help="Gate threshold profile (auto uses 'live' for http, 'ci' for mock adapters)",
+    )
     p_run.add_argument("--judge-provider", default=None)
     p_run.add_argument("--labels", default=str(DEFAULT_LABELS))
     p_run.add_argument("--output", default="")

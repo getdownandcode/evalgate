@@ -25,16 +25,26 @@ class GateRule(BaseModel):
     required: bool = True
 
 
-def load_gate_config(path: Path) -> tuple[dict[str, GateRule], dict[str, float]]:
-    """Load gate definitions and token pricing from configs/gates.yaml."""
+def load_gate_config(
+    path: Path,
+    profile: str = "ci",
+) -> tuple[dict[str, GateRule], dict[str, float]]:
+    """Load gate definitions and token pricing from configs/gates.yaml.
+
+    profile="ci" loads deterministic fixture gates (`gates`).
+    profile="live" loads live HTTP gates (`live_gates`, falling back to `gates`).
+    """
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     pricing_raw = raw.get("pricing") or {}
     pricing = {
         "input_per_1m_usd": float(pricing_raw.get("input_per_1m_usd", 0.15)),
         "output_per_1m_usd": float(pricing_raw.get("output_per_1m_usd", 0.60)),
     }
+    section = raw.get("live_gates") if profile == "live" and raw.get("live_gates") else None
+    if section is None:
+        section = raw.get("gates") or {}
     gates: dict[str, GateRule] = {}
-    for metric, spec in (raw.get("gates") or {}).items():
+    for metric, spec in section.items():
         gates[metric] = GateRule(
             metric=metric,
             label=str(spec.get("label", metric)),
@@ -78,7 +88,7 @@ def evaluate_gates(
         failed_reasons: list[str] = []
         if cfg.mode == "min":
             if cur_val < cfg.threshold:
-                failed_reasons.append(f"below min {cfg.threshold}")
+                failed_reasons.append(f"below min {_fmt_metric(metric, cfg.threshold)}")
             if cfg.max_drop is not None and base_val is not None:
                 if (base_val - cur_val) > cfg.max_drop + 1e-9:
                     failed_reasons.append(
@@ -86,7 +96,7 @@ def evaluate_gates(
                     )
         else:
             if cur_val > cfg.threshold:
-                failed_reasons.append(f"above max {cfg.threshold}")
+                failed_reasons.append(f"above max {_fmt_metric(metric, cfg.threshold)}")
 
         status = "FAIL" if failed_reasons else "PASS"
         if status == "FAIL" and cfg.required:
@@ -160,6 +170,29 @@ def _fmt_metric(metric: str, val: float | None, summary: MetricSummary | None = 
     return f"{val:.2f}"
 
 
+def _format_fail_detail(gate: GateCheckResult) -> str:
+    """Format the actual failing rule(s) so drop failures never masquerade as min failures."""
+    parts: list[str] = []
+    if gate.mode == "min":
+        if gate.current is not None and gate.current < gate.threshold:
+            parts.append(f"min {_fmt_metric(gate.metric, gate.threshold)}")
+        if (
+            gate.max_drop is not None
+            and gate.baseline is not None
+            and gate.current is not None
+            and (gate.baseline - gate.current) > gate.max_drop + 1e-9
+        ):
+            parts.append(f"drop {gate.baseline - gate.current:.2f} > {gate.max_drop:.2f}")
+    elif gate.current is not None and gate.current > gate.threshold:
+        parts.append(f"max {_fmt_metric(gate.metric, gate.threshold)}")
+    if parts:
+        return "; ".join(parts)
+    if gate.reason:
+        return gate.reason
+    bound = "min" if gate.mode == "min" else "max"
+    return f"{bound} {_fmt_metric(gate.metric, gate.threshold)}"
+
+
 def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = None) -> str:
     """Format the concise terminal gate report."""
     lines = [
@@ -171,10 +204,7 @@ def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = 
     for gate in report.gate_results:
         base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
         cur_str = _fmt_metric(gate.metric, gate.current, report.metrics)
-        gate_label = gate.status
-        if gate.status == "FAIL":
-            bound = "min" if gate.mode == "min" else "max"
-            gate_label = f"FAIL ({bound} {_fmt_metric(gate.metric, gate.threshold)})"
+        gate_label = f"FAIL ({_format_fail_detail(gate)})" if gate.status == "FAIL" else gate.status
         lines.append(f"{gate.label:<20} {base_str:<11} {cur_str:<10} {gate_label}")
 
     lines.append("")
@@ -200,11 +230,8 @@ def format_markdown_comment(report: EvalRunReport, baseline: EvalRunReport | Non
     for gate in report.gate_results:
         base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
         cur_str = _fmt_metric(gate.metric, gate.current, report.metrics)
-        bound = "min" if gate.mode == "min" else "max"
         gate_col = (
-            f"**FAIL** ({bound} {_fmt_metric(gate.metric, gate.threshold)})"
-            if gate.status == "FAIL"
-            else gate.status
+            f"**FAIL** ({_format_fail_detail(gate)})" if gate.status == "FAIL" else gate.status
         )
         lines.append(f"| {gate.label} | {base_str} | {cur_str} | {gate_col} |")
 

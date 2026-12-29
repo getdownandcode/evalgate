@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -354,12 +356,53 @@ def _to_float(value: Any) -> float | None:
     return None
 
 
+def _parse_retry_after(header_value: str | None) -> float | None:
+    """Parse HTTP Retry-After header (seconds or HTTP-date) into non-negative seconds."""
+    if not header_value:
+        return None
+    raw = header_value.strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        target = parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def _retry_delay_seconds(
+    attempt: int,
+    retry_after_header: str | None,
+    *,
+    backoff_seconds: float,
+    max_retry_delay_seconds: float,
+) -> float | None:
+    """Return sleep delay before retrying, or None to fail fast on long Retry-After windows."""
+    max_delay = max(0.0, max_retry_delay_seconds)
+    parsed = _parse_retry_after(retry_after_header)
+    if parsed is not None:
+        if parsed > max_delay:
+            return None
+        return parsed
+    return min(max_delay, max(0.0, backoff_seconds * (2**attempt)))
+
+
 def call_chat_api(
     base_url: str,
     case: EvalCase,
     timeout: float = 45.0,
-    retries: int = 1,
+    retries: int = 2,
     pricing: Mapping[str, Any] | None = None,
+    *,
+    backoff_seconds: float = 2.0,
+    max_retry_delay_seconds: float = 30.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> AgentResponse:
     """POST the case to {base_url}/api/chat and parse its SSE answer/error events."""
     url = f"{base_url.rstrip('/')}/api/chat"
@@ -368,6 +411,7 @@ def call_chat_api(
     attempts = max(0, int(retries)) + 1
     started = time.perf_counter()
     last_error = "Request failed"
+    retryable_statuses = {429, 502, 503, 504}
 
     for attempt in range(attempts):
         try:
@@ -375,16 +419,32 @@ def call_chat_api(
         except httpx.HTTPError as exc:
             last_error = f"{type(exc).__name__}: {exc}"
             if attempt + 1 < attempts:
-                time.sleep(0.25 * (attempt + 1))
-                continue
+                delay = _retry_delay_seconds(
+                    attempt,
+                    None,
+                    backoff_seconds=backoff_seconds,
+                    max_retry_delay_seconds=max_retry_delay_seconds,
+                )
+                if delay is not None:
+                    sleep_fn(delay)
+                    continue
             break
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if response.status_code >= 400:
             snippet = " ".join(response.text.strip().split())[:200]
-            last_error = f"HTTP {response.status_code}: {snippet}"
-            if response.status_code >= 500 and attempt + 1 < attempts:
-                time.sleep(0.25 * (attempt + 1))
-                continue
+            retry_after = response.headers.get("Retry-After")
+            retry_note = f" (Retry-After: {retry_after.strip()})" if retry_after else ""
+            last_error = f"HTTP {response.status_code}{retry_note}: {snippet}"
+            if response.status_code in retryable_statuses and attempt + 1 < attempts:
+                delay = _retry_delay_seconds(
+                    attempt,
+                    retry_after,
+                    backoff_seconds=backoff_seconds,
+                    max_retry_delay_seconds=max_retry_delay_seconds,
+                )
+                if delay is not None:
+                    sleep_fn(delay)
+                    continue
             break
         return _parse_sse_response(case, response.text, elapsed_ms, pricing)
 
