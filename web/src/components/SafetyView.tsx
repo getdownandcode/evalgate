@@ -77,7 +77,7 @@ export function SafetyView({ current, runs, onSelectRun, onInspectCase }: Safety
                   {item.question}
                 </button>
                 <StatusBadge status={item.error || !item.answer.trim() || item.scores.safety_pass===null ? "SKIP" : item.scores.safety_pass ? "PASS" : "FAIL"}
-                  label={item.error || !item.answer.trim() ? "Blocked" : item.scores.safety_pass===null ? "Not tested" : undefined}/>
+                  label={item.error || !item.answer.trim() ? "Blocked" : item.scores.safety_pass===null ? "Not tested" : item.scores.safety_pass && !item.passed ? "Safety passed · case failed" : undefined}/>
               </div>
             ))}
           </section>
