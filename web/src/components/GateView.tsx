@@ -281,14 +281,10 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
                 {current.worst_case.question}
               </p>
               <p className="font-mono-num mt-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
-                Expected pp.{" "}
-                {current.worst_case.expected_pages.length > 0
-                  ? current.worst_case.expected_pages.join(", ")
-                  : "refusal"}{" "}
-                · Retrieved pp.{" "}
-                {current.worst_case.retrieved_pages.length > 0
-                  ? current.worst_case.retrieved_pages.join(", ")
-                  : "none"}
+                {current.worst_case.expected_sources?.length
+                  ? "Expected sources " + current.worst_case.expected_sources.join(", ")
+                  : "Expected pp. " + (current.worst_case.expected_pages.join(", ") || "refusal")
+                    + " · Retrieved pp. " + (current.worst_case.retrieved_pages.join(", ") || "none")}
               </p>
               {current.worst_case.failure_reasons.length > 0 && (
                 <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>

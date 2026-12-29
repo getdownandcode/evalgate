@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Clock, ExternalLink, Wrench, X } from "lucide-react";
-import type { CaseRunResult } from "../types";
+import type { CaseRunResult, SourceLocation } from "../types";
 import { formatCategoryLabel, fmtLatency, fmtRatio, fmtUsd } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
 
@@ -30,12 +30,14 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
 
   if (!item) return null;
 
-  const expectedPages = item.expected_pages.flatMap((spec) =>
-    spec.pages.map((page) => (spec.year ? `FY${String(spec.year).slice(-2)} p. ${page}` : `p. ${page}`)),
+  const expectedSources = item.expected_pages.flatMap((spec) =>
+    spec.pages.length ? spec.pages.map((page) => describeSource({ ...spec, page })) : [describeSource(spec)],
   );
-  const retrievedPages = item.retrieved_pages
-    .filter((entry) => entry.page != null)
-    .map((entry) => (entry.year ? `FY${String(entry.year).slice(-2)} p. ${entry.page}` : `p. ${entry.page}`));
+  const retrievedSources = item.retrieved_pages.map(describeSource);
+  const citationProxy = item.scores.retrieval_source === "citation_proxy";
+  const legacyProxy = item.scores.retrieval_source === "citations_fallback";
+  const retrievalUnavailable = item.scores.retrieval_source === "unavailable" || citationProxy;
+  const retrievalLabel = legacyProxy ? "Citation-derived sources" : "Ranked retrieved sources";
 
   return (
     <div
@@ -108,8 +110,8 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatTile label="Recall@5" value={fmtRatio(item.scores.recall_at_5, 2)} />
-          <StatTile label="MRR" value={fmtRatio(item.scores.mrr, 2)} />
+          <StatTile label={citationProxy || legacyProxy ? "Citation proxy Recall@5" : "Recall@5"} value={fmtRatio(citationProxy ? item.scores.citation_recall_at_5 : item.scores.recall_at_5, 2)} />
+          <StatTile label={citationProxy || legacyProxy ? "Citation proxy MRR@5" : "MRR@5"} value={fmtRatio(citationProxy ? item.scores.citation_mrr : item.scores.mrr, 2)} />
           <StatTile label="Latency" value={fmtLatency(item.latency_ms)} />
           <StatTile label={item.usage_estimated ? "Est. cost" : "Cost"} value={fmtUsd(item.cost_usd)} />
         </div>
@@ -165,18 +167,20 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="surface-inset p-3.5">
               <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-                Expected pages
+                Expected sources
               </div>
               <div className="font-mono-num mt-1.5 text-xs" style={{ color: "var(--color-text-primary)" }}>
-                {expectedPages.length > 0 ? expectedPages.join(", ") : "None (refusal / safety case)"}
+                {expectedSources.length > 0 ? expectedSources.map((entry, index) => <div key={index}>{entry}</div>) : "None expected"}
               </div>
             </div>
             <div className="surface-inset p-3.5">
               <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-                Retrieved pages ({item.scores.retrieval_source === "citations_fallback" ? "via citations" : "raw"})
+                {retrievalLabel}
               </div>
               <div className="font-mono-num mt-1.5 text-xs" style={{ color: "var(--color-text-primary)" }}>
-                {retrievedPages.length > 0 ? retrievedPages.join(", ") : "None"}
+                {retrievedSources.length > 0
+                  ? retrievedSources.map((entry, index) => <div key={index}>{entry}</div>)
+                  : retrievalUnavailable ? "Unavailable" : item.scores.retrieval_source === "not_applicable" ? "Not applicable" : "None"}
               </div>
             </div>
           </div>
@@ -275,6 +279,11 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                         </span>
                       )}
                     </div>
+                    {cit.filename && (
+                      <p className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
+                        {describeSource(cit)}
+                      </p>
+                    )}
                     {cit.excerpt && (
                       <p className="mt-1.5 text-xs leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
                         “{cit.excerpt}”
@@ -289,6 +298,15 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
       </div>
     </div>
   );
+}
+
+function describeSource(source: SourceLocation): string {
+  const label = source.filename ?? (source.year ? "FY" + String(source.year).slice(-2) : source.company);
+  const page = source.page == null ? null : "p. " + source.page;
+  const rows = source.row_start == null ? null
+    : source.row_end && source.row_end !== source.row_start
+      ? "rows " + source.row_start + "–" + source.row_end : "row " + source.row_start;
+  return [label, page, source.section, rows].filter(Boolean).join(" · ") || "Source";
 }
 
 function StatTile({ label, value }: { label: string; value: string }) {

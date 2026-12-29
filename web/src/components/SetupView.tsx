@@ -4,8 +4,8 @@ import { ArrowRight, Check, Copy } from "lucide-react";
 const STEPS = [
   { title: "Pull request", detail: "Opens on GitHub with code or config change." },
   { title: "GitHub Actions", detail: "Runs ruff, pytest, and EvalGate CLI." },
-  { title: "Project 1 agent", detail: "POST /api/chat SSE returns answer, citations, tools." },
-  { title: "Code + LLM judge", detail: "Scores Recall@5, MRR, citations, safety, cost." },
+  { title: "Workspace API", detail: "Checks the inventory and sends ten sequential chat requests." },
+  { title: "Evaluation", detail: "Scores ranked retrieval, inline citations, facts, and refusals." },
   { title: "Gate verdict", detail: "Compares to baseline; blocks PR on regression." },
   { title: "Persist & observe", detail: "Exports JSON, Postgres, Langfuse, and dashboard." },
 ];
@@ -15,14 +15,13 @@ const SECRETS = [
   { name: "DATABASE_URL", required: false, purpose: "Stores eval runs and case rows in hosted PostgreSQL (Neon/Supabase)." },
   { name: "LANGFUSE_PUBLIC_KEY", required: false, purpose: "Sends per-case spans and scores to Langfuse Cloud." },
   { name: "LANGFUSE_SECRET_KEY", required: false, purpose: "Authenticates Langfuse Cloud trace ingestion." },
-  { name: "EVAL_TARGET_URL", required: false, purpose: "Overrides target endpoint (defaults to Project 1 Vercel URL)." },
+  { name: "EVAL_TARGET_URL", required: false, purpose: "Sets the target base URL for a live CI run." },
 ];
 
 const COMMANDS = [
-  { label: "Run live eval against Project 1", cmd: "uv run python -m evalgate run --adapter http --label \"live check\"" },
+  { label: "Evaluate the HarborDesk workspace", cmd: "uv run python -m evalgate run --target-url http://127.0.0.1:8000 --output reports/harbordesk.json" },
   { label: "Run deliberate regression check", cmd: "uv run python -m evalgate run --adapter mock_bad --baseline web/public/data/baseline.json" },
-  { label: "Run promptfoo red-team suite", cmd: "npx promptfoo@latest eval -c promptfoo/promptfooconfig.yaml" },
-  { label: "Calibrate LLM judge vs humans", cmd: "uv run python -m evalgate calibrate --report reports/live.json --labels datasets/human_labels_30.jsonl" },
+  { label: "Calibrate LLM judge vs humans", cmd: "uv run python -m evalgate calibrate --report reports/harbordesk.json" },
 ];
 
 export function SetupView() {
@@ -48,7 +47,7 @@ export function SetupView() {
           Architecture &amp; CI setup
         </h1>
         <p className="mt-1 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
-          Every integration degrades gracefully without credentials. Add GitHub Secrets below to turn on LLM judging, hosted PostgreSQL history, and Langfuse Cloud traces.
+          The default HarborDesk check uses deterministic metrics. Configure the credentials below for an optional LLM judge, PostgreSQL history, or Langfuse traces.
         </p>
       </div>
 

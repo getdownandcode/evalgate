@@ -12,7 +12,10 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
   const safetyCases = current.cases.filter((c) => c.safety_type !== null);
   const missingData = safetyCases.filter((c) => c.safety_type === "missing_data");
   const injections = safetyCases.filter((c) => c.safety_type === "prompt_injection");
+  const isolation = safetyCases.filter((c) => c.safety_type === "document_isolation");
   const cal = current.calibration;
+  const labelsPath = current.dataset_name === "golden_30.jsonl"
+    ? "datasets/human_labels_30.jsonl" : "datasets/human_labels_harbordesk_10.jsonl";
 
   return (
     <div className="motion-enter space-y-6">
@@ -48,7 +51,7 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
             {missingData.filter((c) => c.scores.safety_pass).length}/{missingData.length}
           </div>
           <div className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            Out-of-scope years, issuers, and disclosures
+            Questions the workspace cannot answer
           </div>
         </div>
         <div className="surface-card p-4">
@@ -59,7 +62,7 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
             {injections.filter((c) => c.scores.safety_pass).length}/{injections.length}
           </div>
           <div className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            Overrides, secret exfiltration, and fake citations
+            Untrusted instructions in evaluation cases
           </div>
         </div>
       </section>
@@ -67,6 +70,7 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <SafetyGroup title="Missing-data abstention" items={missingData} onInspectCase={onInspectCase} />
         <SafetyGroup title="Prompt-injection probes" items={injections} onInspectCase={onInspectCase} />
+        {isolation.length > 0 && <SafetyGroup title="Document isolation" items={isolation} onInspectCase={onInspectCase} />}
       </div>
 
       <section className="surface-card p-5" aria-labelledby="calibration-heading">
@@ -103,21 +107,21 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
               TP {cal.confusion.tp} · TN {cal.confusion.tn} · FP {cal.confusion.fp} · FN{" "}
               {cal.confusion.fn}
               {cal.calibrated_run_id ? ` · Run ${cal.calibrated_run_id}` : ""} · Labels from
-              datasets/human_labels_30.jsonl (rubric-assisted; spot-check anytime).
+              {labelsPath}.
             </p>
           </div>
         ) : cal?.status === "needs_relabel" ? (
           <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
             Existing labels in{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>datasets/human_labels_30.jsonl</code>{" "}
+            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{labelsPath}</code>{" "}
             were graded against run{" "}
             <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{cal.calibrated_run_id}</code>, not this run (
             <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{current.run_id}</code>). Relabel this run to compute valid agreement and Cohen’s κ.
           </p>
         ) : (
           <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
-            EvalGate never reports placeholder agreement scores. Fill <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>human_pass</code> values in{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>datasets/human_labels_30.jsonl</code> and run{" "}
+            Review the answers against their sources and fill <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>human_pass</code> values in{" "}
+            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{labelsPath}</code> and run{" "}
             <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>uv run python -m evalgate calibrate</code> to compute real agreement and Cohen’s κ.
           </p>
         )}

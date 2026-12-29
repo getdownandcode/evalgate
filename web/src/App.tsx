@@ -240,7 +240,7 @@ export function App() {
         {current && tab === "overview" && (
           <GateView
             current={current}
-            baseline={current.adapter === "live_http" ? null : baseline}
+            baseline={current.adapter === "live_http" || current.dataset_name !== baseline?.dataset_name ? null : baseline}
             onInspectCase={setSelectedCase}
           />
         )}

@@ -49,7 +49,7 @@ export function CasesView({ cases, onInspectCase }: CasesViewProps) {
             Case explorer
           </h1>
           <p className="mt-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
-            Inspect expected answers, cited pages, tool arguments, and failure reasons for all {cases.length} cases ({failedCount} failing).
+            Inspect expected answers, cited sources, tool arguments, and failure reasons for all {cases.length} cases ({failedCount} failing).
           </p>
         </div>
 
@@ -93,7 +93,7 @@ export function CasesView({ cases, onInspectCase }: CasesViewProps) {
               name="case-search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search q17, goodwill, Apple…"
+              placeholder="Search by case, topic, or answer…"
               className="w-full border py-2 ps-9 pe-3 text-base sm:text-sm"
               style={{
                 borderRadius: "var(--radius-control)",

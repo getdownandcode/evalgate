@@ -1,4 +1,14 @@
-export interface CitationRecord {
+export interface SourceLocation {
+  filename?: string | null;
+  company?: string | null;
+  year?: number | null;
+  page?: number | null;
+  section?: string | null;
+  row_start?: number | null;
+  row_end?: number | null;
+}
+
+export interface CitationRecord extends SourceLocation {
   id: string;
   kind: string;
   title: string;
@@ -21,6 +31,8 @@ export interface CaseScores {
   recall_at_5: number | null;
   mrr: number | null;
   retrieval_source: string;
+  citation_recall_at_5?: number | null;
+  citation_mrr?: number | null;
   fact_hit_rate: number | null;
   citation_accuracy: number | null;
   abstained: boolean;
@@ -47,8 +59,8 @@ export interface CaseRunResult {
   passed: boolean;
   answer: string;
   answer_model: string | null;
-  expected_pages: Array<{ company?: string | null; year?: number | null; pages: number[] }>;
-  retrieved_pages: Array<{ company?: string | null; year?: number | null; page?: number | null }>;
+  expected_pages: Array<SourceLocation & { pages: number[] }>;
+  retrieved_pages: SourceLocation[];
   citations: CitationRecord[];
   tools: ToolCallRecord[];
   scores: CaseScores;
@@ -65,6 +77,8 @@ export interface MetricSummary {
   recall_at_5: number | null;
   mrr: number | null;
   fact_accuracy: number | null;
+  citation_recall_at_5?: number | null;
+  citation_mrr?: number | null;
   citation_accuracy: number | null;
   faithfulness: number | null;
   correctness: number | null;
@@ -104,6 +118,7 @@ export interface WorstCaseSummary {
   question: string;
   expected_pages: number[];
   retrieved_pages: number[];
+  expected_sources?: string[];
   failure_reasons: string[];
 }
 
