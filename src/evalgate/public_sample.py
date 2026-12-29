@@ -7,6 +7,8 @@ import json
 import re
 from pathlib import Path
 
+import httpx
+
 from evalgate.adapters import AdapterConfig, _endpoint_url, expand_env_vars, render_template
 from evalgate.metrics_code import load_dataset
 from evalgate.models import EvalCase, EvalRunReport
@@ -44,6 +46,21 @@ PUBLIC_SOURCE_FIELDS = {
     "semantic_score",
     "embedding_model",
 }
+
+
+def verify_target_revision(revision: str, *, timeout: float) -> None:
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Target revision must be a full 40-character Git SHA.")
+    try:
+        response = httpx.get(PUBLIC_TARGET + "/api/config", timeout=min(timeout, 10.0))
+        response.raise_for_status()
+        actual = response.json().get("deployment_revision")
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        raise ValueError("Could not verify the current production revision.") from exc
+    if actual != revision:
+        raise ValueError(
+            "Production revision changed or differs from the requested release; no revision-bound report may be published."
+        )
 
 
 def adapter_digest(config: AdapterConfig) -> str:
@@ -165,6 +182,10 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
             "gate_results": [g.model_copy(update={"reason": ""}) for g in report.gate_results],
         }
     )
+    if public.target_revision:
+        if not re.fullmatch(r"[a-f0-9]{40}", public.target_revision):
+            raise ValueError("Invalid recorded production revision.")
+        public.label += f" · RAG {public.target_revision[:8]}"
     filename = f"run_{public.run_id}.json"
     index_path = destination / "runs.json"
     index = json.loads(index_path.read_text()) if index_path.is_file() else []

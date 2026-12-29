@@ -1,4 +1,5 @@
 name: EvalGate CI
+run-name: ${{ github.event.inputs.label || github.event.client_payload.label || github.workflow }}
 
 on:
   pull_request:
@@ -36,6 +37,10 @@ on:
           - groq
           - gemini
           - openrouter
+      rag_revision:
+        description: Optional exact deployed RAG Git SHA for a revision-bound live run
+        required: false
+        type: string
       label:
         description: Run label shown in the gate summary
         required: false
@@ -93,6 +98,7 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           DISPATCH_LABEL: ${{ github.event.client_payload.label || '' }}
           DISPATCH_TARGET_URL: ${{ github.event.client_payload.target_url || '' }}
+          TARGET_REVISION: ${{ github.event.inputs.rag_revision || github.event.client_payload.rag_revision || '' }}
           INPUT_ADAPTER: ${{ github.event.inputs.adapter || '' }}
           INPUT_SUITE: ${{ github.event.inputs.suite || '' }}
           INPUT_LABEL: ${{ github.event.inputs.label || '' }}
@@ -124,6 +130,10 @@ jobs:
           mkdir -p reports
           EXTRA_ARGS=()
           if [ "$ADAPTER" = "http" ]; then
+            if [ -n "$TARGET_REVISION" ] && [ -z "$EVAL_TARGET_URL" ]; then
+              EVAL_TARGET_URL=https://agentic-rag-platform-zeta.vercel.app
+              export EVAL_TARGET_URL
+            fi
             if [ -z "$EVAL_TARGET_URL" ]; then
               echo "Set the EVAL_TARGET_URL Actions variable to the base URL of the seeded target." >&2
               echo "exit_code=2" >> "$GITHUB_OUTPUT"
@@ -140,6 +150,9 @@ jobs:
               *) DATASET=datasets/workspace_harbordesk_smoke.jsonl ;;
             esac
             EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset "$DATASET")
+            if [ -n "$TARGET_REVISION" ]; then
+              EXTRA_ARGS+=(--target-revision "$TARGET_REVISION")
+            fi
             EXTRA_ARGS+=(--judge-provider "$EVAL_JUDGE_PROVIDER" --judge-limit 1 --gate-profile live)
             if [ -f web/public/data/live_baseline.json ]; then
               EXTRA_ARGS+=(--baseline web/public/data/live_baseline.json)

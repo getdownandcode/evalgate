@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import httpx
 import pytest
 
 from evalgate.cli import main
@@ -506,3 +507,35 @@ def test_no_ranked_matching_document_fails_except_structured_table_tool(tool, ki
     response.tools[0].input["document_id"] = "d"
     response.tools[0].status = "error"
     assert score_live_contract(case, response, {"rail": "d"}, abstained=False)
+
+
+def test_production_revision_must_match_exact_served_sha(monkeypatch):
+    from evalgate.public_sample import PUBLIC_TARGET, verify_target_revision
+
+    sha = "a" * 40
+    seen = []
+
+    def serve(url, **kwargs):
+        seen.append(url)
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"deployment_revision": sha}
+        )
+
+    monkeypatch.setattr(httpx, "get", serve)
+    verify_target_revision(sha, timeout=10)
+    assert seen == [PUBLIC_TARGET + "/api/config"]
+    with pytest.raises(ValueError, match="differs"):
+        verify_target_revision("b" * 40, timeout=10)
+    with pytest.raises(ValueError, match="40-character"):
+        verify_target_revision("short", timeout=10)
+
+
+def test_staged_public_release_label_preserves_validated_revision(tmp_path):
+    from evalgate.public_sample import stage_public_sample
+
+    report = public_sample_report()
+    report.target_revision = "a" * 40
+    stage_public_sample(report, tmp_path)
+    staged = json.loads((tmp_path / "latest.json").read_text())
+    assert staged["target_revision"] == "a" * 40
+    assert staged["label"].endswith("RAG aaaaaaaa")

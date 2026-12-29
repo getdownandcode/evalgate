@@ -34,6 +34,7 @@ from evalgate.public_sample import (
     dataset_digest,
     stage_public_sample,
     validate_public_adapter,
+    verify_target_revision,
 )
 from evalgate.review import review_result, review_template
 from evalgate.store import (
@@ -125,6 +126,7 @@ def run_evaluation(
     workspace_live: bool = False,
     inline_questions: list[str] | None = None,
     judge_limit: int | None = None,
+    target_revision: str | None = None,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
     if judge_limit is not None and judge_limit < 0:
@@ -201,6 +203,13 @@ def run_evaluation(
                 )
         elif any(case.document_scope for case in cases):
             raise ValueError("Document-scoped cases require a workspace adapter.")
+
+    if target_revision:
+        if not canonical_public:
+            raise ValueError(
+                "Revision-bound runs require an exact canonical public suite and workspace adapter."
+            )
+        verify_target_revision(target_revision, timeout=timeout)
 
     results: list[CaseRunResult] = []
     rate_limit_error: str | None = None
@@ -331,6 +340,8 @@ def run_evaluation(
             )
         )
 
+    if target_revision:
+        verify_target_revision(target_revision, timeout=timeout)
     metrics = summarize_metrics(results)
     if not judge_cfg.enabled:
         metrics.judge_coverage = None
@@ -361,6 +372,7 @@ def run_evaluation(
         label=label,
         adapter="live_http" if adapter == "http" else adapter,
         target_url=target_url if adapter == "http" else None,
+        target_revision=target_revision,
         git_sha=git_sha,
         git_branch=git_branch,
         pr_number=pr_number,
@@ -452,6 +464,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         workspace_live=args.workspace_live,
         inline_questions=args.question,
         judge_limit=args.judge_limit,
+        target_revision=args.target_revision or None,
         gate_profile=args.gate_profile,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
@@ -632,6 +645,11 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--gates", default="")
     p_run.add_argument("--workspace-id", default="")
     p_run.add_argument("--target-url", default="")
+    p_run.add_argument(
+        "--target-revision",
+        default="",
+        help="Verify exact deployed public Git SHA before and after the run.",
+    )
     p_run.add_argument("--baseline", default="")
     p_run.add_argument(
         "--gate-profile",

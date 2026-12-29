@@ -238,6 +238,7 @@ class EvalRunReport(_EvalModel):
     label: str
     adapter: str
     target_url: str | None = None
+    target_revision: str | None = None
     git_sha: str | None = None
     git_branch: str | None = None
     pr_number: int | None = None
