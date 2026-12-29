@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 def _utc_now_iso() -> str:
@@ -25,6 +25,11 @@ class EvidenceSpec(_EvalModel):
     company: str | None = None
     year: int | None = None
     pages: list[int] = Field(default_factory=list)
+    filename: str | None = None
+    page: int | None = None
+    section: str | None = None
+    row_start: int | None = None
+    row_end: int | None = None
 
 
 class EvalCase(_EvalModel):
@@ -36,7 +41,12 @@ class EvalCase(_EvalModel):
     expected_answer: str = ""
     facts: list[FactCheck] = Field(default_factory=list)
     forbidden_patterns: list[str] = Field(default_factory=list)
-    evidence: list[EvidenceSpec] = Field(default_factory=list)
+    evidence: list[EvidenceSpec] = Field(
+        default_factory=list, validation_alias=AliasChoices("evidence", "expected_sources")
+    )
+    document_scope: list[str] = Field(default_factory=list)
+    expects_contradiction: bool = False
+    retrieval_applicable: bool = True
     expected_tools: list[str] = Field(default_factory=list)
     expected_tool_alternatives: list[list[str]] = Field(default_factory=list)
     expected_args: dict[str, Any] = Field(default_factory=dict)
@@ -55,6 +65,13 @@ class CitationRecord(_EvalModel):
     company: str | None = None
     year: int | None = None
     page: int | None = None
+    document_id: str | None = None
+    filename: str | None = None
+    section: str | None = None
+    location: str | None = None
+    row_start: int | None = None
+    row_end: int | None = None
+    format: str | None = None
 
 
 class ToolCallRecord(_EvalModel):
@@ -71,6 +88,7 @@ class AgentResponse(_EvalModel):
     citations: list[CitationRecord] = Field(default_factory=list)
     tools: list[ToolCallRecord] = Field(default_factory=list)
     retrieved_pages: list[dict[str, Any]] = Field(default_factory=list)
+    retrieval_observed: bool = False
     latency_ms: float = 0.0
     tokens_input: int = 0
     tokens_output: int = 0
@@ -83,6 +101,11 @@ class CaseScores(_EvalModel):
     recall_at_5: float | None = None
     mrr: float | None = None
     retrieval_source: str = "citations_fallback"
+    citation_recall_at_5: float | None = None
+    citation_mrr: float | None = None
+    citation_coverage: float | None = None
+    contradiction_pass: bool | None = None
+    document_scope_pass: bool | None = None
     fact_hit_rate: float | None = None
     citation_accuracy: float | None = None
     abstained: bool = False
@@ -125,6 +148,15 @@ class CaseRunResult(_EvalModel):
 
 class MetricSummary(_EvalModel):
     recall_at_5: float | None = None
+    citation_recall_at_5: float | None = None
+    citation_mrr: float | None = None
+    citation_coverage: float | None = None
+    contradiction_pass_rate: float | None = None
+    abstention_accuracy: float | None = None
+    document_scope_pass_rate: float | None = None
+    case_pass_rate: float | None = None
+    response_success_rate: float | None = None
+    judge_coverage: float | None = None
     mrr: float | None = None
     fact_accuracy: float | None = None
     citation_accuracy: float | None = None
@@ -174,6 +206,7 @@ class WorstCaseSummary(_EvalModel):
     question: str = ""
     expected_pages: list[int] = Field(default_factory=list)
     retrieved_pages: list[int] = Field(default_factory=list)
+    expected_sources: list[str] = Field(default_factory=list)
     failure_reasons: list[str] = Field(default_factory=list)
 
 

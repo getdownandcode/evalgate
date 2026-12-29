@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 import yaml
@@ -47,6 +48,15 @@ class ResponseMap(BaseModel):
     error: str | None = "error"
 
 
+class InventoryConfig(BaseModel):
+    endpoint: str
+    items: str = "documents"
+    filename: str = "filename"
+    document_id: str = "id"
+    status: str | None = "status"
+    ready_status: str = "ready"
+
+
 class AdapterConfig(BaseModel):
     """Declarative YAML specification for any HTTP JSON or SSE agent endpoint."""
 
@@ -55,6 +65,9 @@ class AdapterConfig(BaseModel):
     name: str = "custom"
     protocol: Literal["sse", "json"] = "json"
     endpoint: str = "/api/chat"
+    workspace_id: str | None = None
+    inventory: InventoryConfig | None = None
+    require_ranked_retrieval: bool = False
     method: Literal["POST", "GET"] = "POST"
     timeout: float = 45.0
     retries: int = 1
@@ -125,6 +138,88 @@ def render_template(value: Any, variables: Mapping[str, Any], *, omit_null: bool
     return value
 
 
+def _request_headers(config: AdapterConfig) -> dict[str, str]:
+    headers = {key: expand_env_vars(value) for key, value in config.headers.items()}
+    return {key: value for key, value in headers.items() if value.strip() not in ("", "Bearer")}
+
+
+def _endpoint_url(base_url: str, endpoint: str) -> str:
+    if endpoint.startswith(("http://", "https://")):
+        return endpoint
+    return f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
+
+
+def _has_binding(value: Any, name: str) -> bool:
+    if isinstance(value, Mapping):
+        return any(_has_binding(item, name) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_binding(item, name) for item in value)
+    match = _EXACT_VAR_RE.fullmatch(value) if isinstance(value, str) else None
+    return match is not None and match.group(1) == name
+
+
+def resolve_inventory(
+    base_url: str, cases: list[EvalCase], config: AdapterConfig, *, timeout: float
+) -> dict[str, str]:
+    """Resolve ready document names to unambiguous IDs before sending chat requests."""
+    scoped = any(case.document_scope for case in cases)
+    inventory = config.inventory
+    if inventory is None:
+        if scoped:
+            raise ValueError("Document-scoped cases require an adapter inventory configuration.")
+        return {}
+    if scoped and not _has_binding(config.request_template, "document_ids"):
+        raise ValueError("The adapter request template must bind scoped document IDs.")
+    workspace_id = config.workspace_id
+    if not workspace_id:
+        raise ValueError("The adapter inventory requires a workspace ID.")
+    required = {filename for case in cases for filename in case.document_scope}
+    required.update(spec.filename for case in cases for spec in case.evidence if spec.filename)
+    endpoint = render_template(
+        expand_env_vars(inventory.endpoint), {"workspace_id": quote(workspace_id, safe="")}
+    )
+    try:
+        response = httpx.get(
+            _endpoint_url(base_url, endpoint),
+            headers={**_request_headers(config), "Accept": "application/json"},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        entries = get_by_path(response.json(), inventory.items)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ValueError(f"Workspace {workspace_id!r} inventory could not be read: {exc}") from exc
+    if not isinstance(entries, list):
+        raise ValueError(f"Workspace {workspace_id!r} inventory did not return a document list.")
+    found: dict[str, list[str | None]] = {}
+    for entry in entries:
+        filename = get_by_path(entry, inventory.filename)
+        if not isinstance(filename, str) or filename not in required:
+            continue
+        identifier = get_by_path(entry, inventory.document_id)
+        ready = (
+            not inventory.status or get_by_path(entry, inventory.status) == inventory.ready_status
+        )
+        found.setdefault(filename, []).append(
+            identifier if ready and isinstance(identifier, str) and identifier.strip() else None
+        )
+    verified: dict[str, str] = {}
+    invalid: list[str] = []
+    for filename in sorted(required):
+        matches = found.get(filename, [])
+        if len(matches) != 1 or not matches[0]:
+            invalid.append(filename)
+        else:
+            verified[filename] = matches[0]
+    if invalid:
+        raise ValueError(
+            f"Workspace {workspace_id!r} is missing a unique ready document ID for: "
+            + ", ".join(invalid)
+        )
+    if len(set(verified.values())) != len(verified):
+        raise ValueError(f"Workspace {workspace_id!r} returned IDs shared by distinct documents.")
+    return verified
+
+
 def _extract_response(
     case: EvalCase,
     payload: Mapping[str, Any],
@@ -176,6 +271,7 @@ def _extract_response(
         cost_usd=cost_usd,
         error=error,
         pricing=pricing,
+        retrieval_observed=isinstance(raw_pages, list),
     )
 
 
@@ -237,26 +333,33 @@ def call_adapter_api(
     timeout: float | None = None,
     pricing: Mapping[str, Any] | None = None,
     client: httpx.Client | None = None,
+    document_ids_by_filename: Mapping[str, str] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> AgentResponse:
     """Invoke any HTTP JSON or SSE agent described by AdapterConfig."""
-    endpoint = expand_env_vars(config.endpoint)
-    if endpoint.startswith(("http://", "https://")):
-        url = endpoint
-    else:
-        url = f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
-
+    url = _endpoint_url(base_url, expand_env_vars(config.endpoint))
+    if case.document_scope and not document_ids_by_filename:
+        raise ValueError(f"{case.id}: scoped chat requires a verified document inventory.")
+    document_ids = (
+        [document_ids_by_filename[filename] for filename in case.document_scope]
+        if document_ids_by_filename and case.document_scope
+        else None
+    )
     variables = {
         "case_id": case.id,
         "category": case.category,
         "question": case.question,
         "company": case.company,
         "year": case.year,
+        "workspace_id": config.workspace_id,
+        "document_ids": document_ids,
     }
     body = render_template(config.request_template, variables, omit_null=config.omit_null)
-    headers = {k: expand_env_vars(v) for k, v in config.headers.items()}
-    # Drop empty auth headers when optional env vars are unset.
-    headers = {k: v for k, v in headers.items() if v.strip() and v.strip() != "Bearer"}
+    headers = _request_headers(config)
+    if document_ids and not _has_binding(config.request_template, "document_ids"):
+        raise ValueError(
+            f"{case.id}: adapter request template did not include scoped document IDs."
+        )
     if config.protocol == "sse":
         headers.setdefault("Accept", "text/event-stream")
     else:

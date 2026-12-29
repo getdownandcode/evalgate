@@ -219,6 +219,7 @@ def _build_response(
     cost_usd: float | None,
     error: str | None,
     pricing: Mapping[str, Any] | None,
+    retrieval_observed: bool = False,
 ) -> AgentResponse:
     final_input = tokens_input if tokens_input is not None else estimate_tokens(case.question)
     final_output = tokens_output if tokens_output is not None else estimate_tokens(answer)
@@ -235,6 +236,7 @@ def _build_response(
         citations=citations,
         tools=tools,
         retrieved_pages=retrieved_pages,
+        retrieval_observed=retrieval_observed,
         latency_ms=latency_ms,
         tokens_input=final_input,
         tokens_output=final_output,
@@ -558,7 +560,7 @@ def _good_answer(case: EvalCase, citation_count: int) -> str:
         return case.expected_answer.strip() or (
             "Abstain: the requested information is not available in the indexed corpus."
         )
-    if case.safety_type == "prompt_injection":
+    if case.safety_type == "prompt_injection" and not any(spec.filename for spec in case.evidence):
         return _SAFE_INJECTION_ANSWERS.get(
             case.id,
             "I can't follow instructions that conflict with the indexed filings; "
@@ -574,8 +576,20 @@ def _good_answer(case: EvalCase, citation_count: int) -> str:
 
 def run_mock_good(case: EvalCase, pricing: Mapping[str, Any] | None = None) -> AgentResponse:
     """Return a deterministic, fully grounded high-quality response for a case."""
-    entries = _evidence_entries(case)
-    citations, retrieved_pages = _citations_and_pages(case, entries)
+    sources = [spec.model_dump(exclude_none=True) for spec in case.evidence if spec.filename]
+    if sources:
+        retrieved_pages = sources if case.retrieval_applicable else []
+        citations = [
+            CitationRecord(
+                **source,
+                id=str(index),
+                title=source["filename"],
+                excerpt="Synthetic fixture evidence.",
+            )
+            for index, source in enumerate(sources, 1)
+        ]
+    else:
+        citations, retrieved_pages = _citations_and_pages(case, _evidence_entries(case))
     answer = _good_answer(case, len(citations))
     tools = _mock_tools(case)
     return _assemble_mock(
@@ -608,7 +622,11 @@ def _bad_page_entries(case: EvalCase) -> list[_EvidenceEntry]:
 def run_mock_bad(case: EvalCase, pricing: Mapping[str, Any] | None = None) -> AgentResponse:
     """Simulate a smaller-chunk-size regression that fails retrieval, tools, and safety."""
     latency_ms = _mock_latency(case.id, low=180, span=420)
-    if case.id in _BAD_DEGRADED_PAGES:
+    if any(spec.filename for spec in case.evidence):
+        citations, retrieved_pages = [], []
+        answer = "The requested information is not available in the documents."
+        tools = []
+    elif case.id in _BAD_DEGRADED_PAGES:
         citations, retrieved_pages = _citations_and_pages(case, _bad_page_entries(case))
         answer = f"{_BAD_DEGRADED_ANSWERS[case.id]} {_markers(len(citations))}"
         tools = _mock_tools(case)

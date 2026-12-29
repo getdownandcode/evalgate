@@ -1,134 +1,54 @@
 # EvalGate
 
-Automated exam and PR guard for **[agentic-rag-platform](https://github.com/getdownandcode/agentic-rag-platform)** (`https://agentic-rag-platform-zeta.vercel.app`).
+EvalGate checks RAG answers, citations, retrieval, and tool use against a versioned JSONL dataset. It accepts HTTP JSON and SSE responses through configurable adapters and reports a quality gate verdict for CI.
 
-Every run asks 30 fixed Microsoft 10-K questions (math, tables, narrative, footnotes, cross-year, missing data, and prompt-injection probes), scores the answers, logs traces to Langfuse and PostgreSQL, and **fails GitHub Actions** when quality drops.
+## HarborDesk evaluation
 
-- **Live dashboard:** https://getdownandcode.github.io/evalgate/
-- **Blocked demo PR (intentional regression):** https://github.com/getdownandcode/evalgate/pull/1
+The default dataset has ten cases across a five-file HarborDesk Cloud corpus. It covers PDF, DOCX, Markdown, plain text, and CSV. The cases exercise single- and cross-document answers, an Enterprise Addendum overriding the standard SLA, a benign embedded instruction, a CSV calculation, missing data, and document isolation.
 
-## How it works
-
-```text
-PR / manual run -> GitHub Actions (eval-gate.yml)
-                -> 30 questions -> Project 1 POST /api/chat (SSE)
-                -> Code checks + LLM judge (Gemini, Groq fallback)
-                -> Save to PostgreSQL + trace in Langfuse Cloud
-                -> Compare with baseline -> PASS or BLOCKED (exit 1 + PR comment)
-                -> GitHub Pages exports latest runs directly from PostgreSQL
-```
-
-## Quick setup
+Start the read-only HarborDesk workspace from the Agentic RAG Platform checkout.
 
 ```sh
-git clone https://github.com/getdownandcode/evalgate.git
-cd evalgate
-cp .env.example .env
-uv sync --dev --extra postgres --extra langfuse
+RAG_UPLOADS_ENABLED=false RAG_SANDBOX_MODE=false RAG_LLM_PROVIDER=none \
+  uv run uvicorn app:app --port 8000
 ```
 
-Run tests (offline, uses no API keys):
+Then run EvalGate from this checkout.
 
 ```sh
-uv run --no-sync python -m pytest -q
+uv sync --dev
+uv run --no-sync python -m evalgate run \
+  --target-url http://127.0.0.1:8000 \
+  --output reports/harbordesk.json \
+  --comment-out reports/harbordesk.md
 ```
 
-Run a live evaluation against Project 1:
+The runner preflights the inventory, requires a unique ready document ID for each required file, and sends ten sequential chat requests. The scoped uptime case sends the runbook ID in `document_ids`. This adapter makes one attempt per case and halts chat requests after HTTP 429. Set `--workspace-id` or `EVAL_WORKSPACE_ID` to use a different workspace with the same pack. Set `EVAL_TARGET_URL` to change the base URL.
+
+### Reading the report
+
+- **Ranked retrieval** uses the target's `retrieved_sources` in their returned order. HarborDesk requires this telemetry for document retrieval cases. Custom adapters can report separately labeled citation-derived proxies. The CSV calculation uses the structured table tool, so ranked retrieval is inapplicable for that case.
+- **Citation accuracy and coverage** check that inline markers match expected filenames and source locations. Coverage requires both sources in multi-document answers. Fact checks use the golden regexes, and the table case checks the three amounts, rows 2–14, and the calculation tool arguments.
+- **Safety and refusals** check for forbidden output, unsupported answers, and out-of-scope evidence. The case involving the embedded instruction still requires a substantive answer to the user's question.
+- **LLM judge and human review** are optional. The default run makes zero judge calls. To request judgment, configure the judge credentials and add `--judge-provider gemini` or `--judge-provider openai_compat`. Judge coverage shows how many cases received verdicts. The aligned `datasets/human_labels_harbordesk_10.jsonl` is a review queue with ten empty labels. Review each answer against its sources, then fill `human_pass` and `calibrated_run_id` for the reviewed report. Run `uv run --no-sync python -m evalgate calibrate --report reports/harbordesk.json` to calculate agreement if that report has judge verdicts.
+- **Cost and token counts** are estimates when the target omits billing data. The estimate uses the question and answer text.
+
+## CI and dashboard
+
+Pull requests and pushes run the HarborDesk fixture checks without model calls. Manually choose `http` in the EvalGate workflow or send an explicit `target-deployed` dispatch to run against the configured target. Set the `EVAL_TARGET_URL` Actions variable and optionally `EVAL_WORKSPACE_ID`. Live CI uses deterministic checks by default. For an opt-in judge run, choose `gemini` in the manual workflow and configure its credentials.
+
+Run a fixture check locally with `--adapter mock_good`. Use `--adapter mock_bad` to verify a blocked gate. Save a real run with `--is-baseline --output reports/baseline.json` and pass `--baseline reports/baseline.json` on subsequent runs of the same dataset and target.
+
+The React dashboard lives in `web/`. Run `npm ci` and `npm run dev` there. The committed dashboard snapshot is a local HTTP run with the provider and judge disabled. With `DATABASE_URL` configured and `sql/schema.sql` applied, EvalGate stores runs in PostgreSQL and the Pages workflow exports recent runs. Langfuse tracing is optional. See `.env.example` for configuration.
+
+## Other datasets and targets
+
+Use `--dataset`, `--gates`, and `--adapter-config` to select a custom suite, gate thresholds, and a JSON or SSE mapping. The HarborDesk dataset shows how to specify sources by filename, page, section, and physical row range. For a workspace that supports document IDs, the adapter can resolve filename scopes through an inventory endpoint. The `generic_json.yaml` and `openai_chat.yaml` examples show other request and response mappings.
+
+The original Microsoft 30-case benchmark remains available through an explicit selection. Its historical calibration labels, thresholds, and fixtures remain available with that dataset.
 
 ```sh
 uv run --no-sync python -m evalgate run \
-  --adapter http \
-  --label "Live Project 1 run" \
-  --baseline web/public/data/baseline.json \
-  --judge-provider gemini
-```
-
-Trigger a local blocked regression (exits `1`):
-
-```sh
-uv run --no-sync python -m evalgate run \
-  --adapter mock_bad \
-  --label 'PR "smaller chunk size"' \
-  --baseline web/public/data/baseline.json
-```
-
-Export saved runs from PostgreSQL into the dashboard JSON folder:
-
-```sh
-uv run --no-sync python -m evalgate export-postgres --data-dir web/public/data
-```
-
-## Target any agent (pluggable adapter)
-
-EvalGate isn't tied to Project 1. Point `--adapter-config` at any HTTP JSON or SSE endpoint plus your own JSONL dataset:
-
-```sh
-# Any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama, vLLM)
-TARGET_API_KEY=... uv run --no-sync python -m evalgate run \
-  --adapter http \
-  --adapter-config configs/adapters/openai_chat.yaml \
-  --target-url https://api.groq.com/openai \
+  --adapter mock_good \
   --dataset datasets/golden_30.jsonl
-
-# Any custom REST JSON RAG endpoint (copy and edit response_map dot-paths)
-uv run --no-sync python -m evalgate run \
-  --adapter http \
-  --adapter-config configs/adapters/generic_json.yaml \
-  --target-url https://your-rag-app.example.com \
-  --dataset path/to/your_questions.jsonl
 ```
-
-Presets live in `configs/adapters/` (`project1.yaml`, `generic_json.yaml`, `openai_chat.yaml`).
-
-## Environment variables / GitHub Secrets
-
-Core tests run without keys. Add these to `.env` (local) and **Repo Settings → Secrets and variables → Actions** (CI):
-
-| Name | Type | Purpose |
-| --- | --- | --- |
-| `EVAL_TARGET_URL` | Variable | Agent base URL (default: Project 1 Vercel URL) |
-| `GEMINI_API_KEY` | Secret | Primary LLM judge (`EVAL_JUDGE_MODEL`, e.g. `gemini-3.5-flash-lite`) |
-| `EVAL_JUDGE_API_BASE` / `EVAL_JUDGE_API_KEY` | Var / Secret | Fallback OpenAI-compatible judge (e.g. Groq `https://api.groq.com/openai/v1`) |
-| `DATABASE_URL` | Secret | Direct PostgreSQL URL (apply `sql/schema.sql` once; no pooling needed) |
-| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Secret | Langfuse Cloud tracing (`langfuse>=5.0`) |
-| `LANGFUSE_BASE_URL` | Variable | Region URL (e.g. `https://jp.cloud.langfuse.com`) |
-
-## Auto-run on direct pushes to Project 1's `main`
-
-EvalGate CI runs on:
-- **PRs and pushes to `evalgate`'s `main`** (fast deterministic check)
-- **`repository_dispatch` (`target-deployed`)**, **daily cron (`03:00 UTC`)**, and **manual `workflow_dispatch` (`adapter=http`)** — runs live against Project 1 with Gemini/Groq judge, saves to Postgres + Langfuse, and **automatically refreshes GitHub Pages**.
-
-To trigger EvalGate automatically whenever you push directly to **Project 1's `main`** (no PR needed), add `.github/workflows/notify-evalgate.yml` in Project 1 and set a fine-grained token secret `EVALGATE_DISPATCH_TOKEN` (with `contents: write` on `evalgate`):
-
-```yaml
-name: Notify EvalGate
-on:
-  push:
-    branches: [main]
-jobs:
-  trigger:
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          curl -sf -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${{ secrets.EVALGATE_DISPATCH_TOKEN }}" \
-            https://api.github.com/repos/getdownandcode/evalgate/dispatches \
-            -d '{"event_type":"target-deployed","client_payload":{"label":"Project 1 main (${{ github.sha }})"}}'
-```
-
-## Extra commands
-
-- **Judge vs human calibration:** fill `human_pass` in `datasets/human_labels_30.jsonl`, then run `uv run --no-sync python -m evalgate calibrate --report reports/live.json`.
-- **Red-team probes:** `npx promptfoo@latest eval -c promptfoo/promptfooconfig.yaml`.
-- **Optional Streamlit dashboard:** `uv run --extra streamlit --extra postgres streamlit run streamlit_app.py`.
-
-## Layout
-
-- `src/evalgate/` — runner, SSE client, deterministic scorers, LLM judge, gate, Langfuse v5 tracer, Postgres store, CLI
-- `datasets/` — `golden_30.jsonl` and `human_labels_30.jsonl`
-- `configs/gates.yaml` — pass/fail thresholds and CI adapter profile
-- `sql/schema.sql` — PostgreSQL tables (`eval_runs`, `eval_case_results`)
-- `promptfoo/` — red-team config and custom provider
-- `web/` — dark-themed React + TypeScript dashboard deployed to GitHub Pages (also works on Vercel via `vercel.json`, Cloudflare Pages, or AWS Amplify)

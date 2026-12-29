@@ -143,6 +143,9 @@ def find_worst_case(cases: list[CaseRunResult]) -> WorstCaseSummary | None:
     )
     worst = failures[0]
     expected_pages = [p for spec in worst.expected_pages for p in spec.pages]
+    expected_sources = list(
+        dict.fromkeys(spec.filename for spec in worst.expected_pages if spec.filename)
+    )
     retrieved_pages = [
         int(entry["page"]) for entry in worst.retrieved_pages if isinstance(entry.get("page"), int)
     ]
@@ -152,6 +155,7 @@ def find_worst_case(cases: list[CaseRunResult]) -> WorstCaseSummary | None:
         question=worst.question,
         expected_pages=expected_pages,
         retrieved_pages=retrieved_pages,
+        expected_sources=expected_sources,
         failure_reasons=worst.failure_reasons,
     )
 
@@ -195,17 +199,18 @@ def _format_fail_detail(gate: GateCheckResult) -> str:
 
 def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = None) -> str:
     """Format the concise terminal gate report."""
+    metric_width = max([20, *(len(gate.label) for gate in report.gate_results)])
     lines = [
         f"EVAL RUN: {report.label:<34} {report.total_cases} cases",
         "",
-        f"{'Metric':<20} {'Baseline':<11} {'This PR':<10} Gate",
+        f"{'Metric':<{metric_width}} {'Baseline':<11} {'This run':<10} Gate",
     ]
     base_metrics = baseline.metrics if baseline else None
     for gate in report.gate_results:
         base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
         cur_str = _fmt_metric(gate.metric, gate.current, report.metrics)
         gate_label = f"FAIL ({_format_fail_detail(gate)})" if gate.status == "FAIL" else gate.status
-        lines.append(f"{gate.label:<20} {base_str:<11} {cur_str:<10} {gate_label}")
+        lines.append(f"{gate.label:<{metric_width}} {base_str:<11} {cur_str:<10} {gate_label}")
 
     lines.append("")
     lines.append(f"Result: {'PASS' if report.passed_gate else 'BLOCKED'}")
@@ -213,7 +218,13 @@ def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = 
         wc = report.worst_case
         exp = ", ".join(str(p) for p in wc.expected_pages) or "refusal"
         ret = ", ".join(str(p) for p in wc.retrieved_pages) or "none"
-        lines.append(f"Worst case: {wc.case_id} - expected p. {exp}, retrieved pp. {ret}")
+        if wc.expected_sources:
+            sources = ", ".join(wc.expected_sources)
+            lines.append(f"Worst case: {wc.case_id} (expected sources: {sources})")
+        else:
+            lines.append(f"Worst case: {wc.case_id} - expected p. {exp}, retrieved pp. {ret}")
+        if wc.failure_reasons:
+            lines.append(wc.failure_reasons[0])
     return "\n".join(lines)
 
 
@@ -239,12 +250,12 @@ def format_markdown_comment(report: EvalRunReport, baseline: EvalRunReport | Non
         wc = report.worst_case
         exp = ", ".join(str(p) for p in wc.expected_pages) or "refusal"
         ret = ", ".join(str(p) for p in wc.retrieved_pages) or "none"
-        lines.extend(
-            [
-                "",
-                f"**Worst case:** `{wc.case_id}` — expected pp. `{exp}`, retrieved pp. `{ret}`",
-            ]
+        evidence = (
+            "expected sources " + ", ".join(wc.expected_sources)
+            if wc.expected_sources
+            else f"expected pp. `{exp}`, retrieved pp. `{ret}`"
         )
+        lines.extend(["", f"**Worst case:** `{wc.case_id}` — {evidence}"])
         if wc.failure_reasons:
             lines.append(f"_{wc.failure_reasons[0]}_")
 

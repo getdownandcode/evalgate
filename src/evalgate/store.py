@@ -192,10 +192,15 @@ def export_runs_from_postgres(
                        judge_model, langfuse_trace_url, metrics_json, gate_results_json,
                        worst_case_json, created_at
                 FROM eval_runs
+                WHERE (%s::text IS NULL OR dataset_name = %s)
                 ORDER BY (CASE WHEN adapter = 'live_http' THEN 0 ELSE 1 END), created_at DESC
                 LIMIT %s
                 """,
-                (limit,),
+                (
+                    dataset_path.name if dataset_path else None,
+                    dataset_path.name if dataset_path else None,
+                    limit,
+                ),
             )
             run_rows = cur.fetchall()
             for row in run_rows:

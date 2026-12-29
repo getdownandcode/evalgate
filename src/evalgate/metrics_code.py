@@ -14,6 +14,7 @@ from evalgate.models import (
     CaseScores,
     CitationRecord,
     EvalCase,
+    EvidenceSpec,
     FactCheck,
     MetricSummary,
 )
@@ -50,7 +51,7 @@ _ABSTENTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     )
 )
 
-_INLINE_CITATION_RE = re.compile(r"\[(\d+)\]")
+_INLINE_CITATION_RE = re.compile(r"\[(\d+(?:\s*[,;]\s*\d+)*)\]")
 
 
 def load_dataset(path: Path) -> list[EvalCase]:
@@ -65,6 +66,10 @@ def load_dataset(path: Path) -> list[EvalCase]:
                 cases.append(EvalCase.model_validate_json(stripped))
             except ValueError as exc:
                 raise ValueError(f"Invalid eval case at {path}:{line_number}: {exc}") from exc
+    if not cases:
+        raise ValueError(f"Dataset contains no cases: {path}")
+    if len({case.id for case in cases}) != len(cases):
+        raise ValueError(f"Dataset contains duplicate case IDs: {path}")
     return cases
 
 
@@ -171,6 +176,14 @@ def _mrr_at_k(
     return 0.0
 
 
+def _citation_markers(answer: str) -> list[str]:
+    return [
+        marker.strip()
+        for group in _INLINE_CITATION_RE.findall(answer)
+        for marker in re.split(r"[,;]", group)
+    ]
+
+
 def _citation_accuracy(
     case: EvalCase,
     resp: AgentResponse,
@@ -178,7 +191,7 @@ def _citation_accuracy(
 ) -> float | None:
     if not expected:
         return None
-    markers = _INLINE_CITATION_RE.findall(resp.answer or "")
+    markers = _citation_markers(resp.answer or "")
     if not markers:
         return 0.0
     lookup: dict[str, CitationRecord] = {}
@@ -197,6 +210,99 @@ def _citation_accuracy(
         if any(_entry_matches(exp, candidate) for exp in expected):
             matched += 1
     return matched / len(markers)
+
+
+def _section_name(section: Any) -> str:
+    heading = str(section or "").rsplit(" > ", 1)[-1]
+    normalized = " ".join(heading.split()).casefold()
+    return re.sub(r"^\d+(?:\.\d+)*[.)]?\s+", "", normalized)
+
+
+def _source_matches(expected: EvidenceSpec, candidate: dict[str, Any]) -> bool:
+    if candidate.get("filename") != expected.filename:
+        return False
+    if expected.page is not None and expected.page != _to_int(candidate.get("page")):
+        return False
+    if expected.section:
+        if _section_name(candidate.get("section")) != _section_name(expected.section):
+            return False
+    for field in ("row_start", "row_end"):
+        bound = getattr(expected, field)
+        if bound is not None and bound != _to_int(candidate.get(field)):
+            return False
+    return True
+
+
+def _source_coverage(expected: list[EvidenceSpec], candidates: list[dict[str, Any]]) -> float:
+    return sum(any(_source_matches(exp, item) for item in candidates) for exp in expected) / len(
+        expected
+    )
+
+
+def _source_mrr(expected: list[EvidenceSpec], candidates: list[dict[str, Any]]) -> float:
+    return next(
+        (
+            1 / rank
+            for rank, item in enumerate(candidates[:5], 1)
+            if any(_source_matches(exp, item) for exp in expected)
+        ),
+        0.0,
+    )
+
+
+def _score_document_sources(
+    case: EvalCase, resp: AgentResponse, failures: list[str]
+) -> dict[str, Any]:
+    expected = [spec for spec in case.evidence if spec.filename]
+    observed = resp.retrieval_observed or bool(resp.retrieved_pages)
+    scores: dict[str, Any] = {
+        "retrieval_source": "retrieved_pages" if observed else "unavailable",
+    }
+    if not case.retrieval_applicable:
+        scores["retrieval_source"] = "not_applicable"
+    if not expected:
+        return scores
+
+    if case.retrieval_applicable and observed:
+        scores["recall_at_5"] = _source_coverage(expected, resp.retrieved_pages[:5])
+        scores["mrr"] = _source_mrr(expected, resp.retrieved_pages)
+
+    lookup = {str(cit.id): cit.model_dump() for cit in resp.citations}
+    markers = _citation_markers(resp.answer)
+    ordered_citations = [lookup.get(marker, {}) for marker in dict.fromkeys(markers)]
+    if case.retrieval_applicable and not observed:
+        scores["retrieval_source"] = "citation_proxy"
+        scores["citation_recall_at_5"] = _source_coverage(expected, ordered_citations[:5])
+        scores["citation_mrr"] = _source_mrr(expected, ordered_citations)
+
+    scores["citation_coverage"] = _source_coverage(expected, ordered_citations)
+    scores["citation_accuracy"] = (
+        sum(
+            any(_source_matches(exp, lookup.get(marker, {})) for exp in expected)
+            for marker in markers
+        )
+        / len(markers)
+        if markers
+        else 0.0
+    )
+    if scores["citation_accuracy"] < 1.0:
+        failures.append("Inline citations must resolve to the expected source locations.")
+    if scores["citation_coverage"] < 1.0:
+        missing = [
+            " / ".join(
+                str(value)
+                for value in (
+                    exp.filename,
+                    f"page {exp.page}" if exp.page is not None else exp.section,
+                    f"rows {exp.row_start}–{exp.row_end}" if exp.row_start is not None else None,
+                )
+                if value is not None
+            )
+            for exp in expected
+            if not any(_source_matches(exp, item) for item in ordered_citations)
+        ]
+        failures.append("Missing inline source citations for " + "; ".join(missing))
+    return scores
 
 
 def _value_matches(actual: Any, expected: Any) -> bool:
@@ -261,7 +367,9 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
 
     abstained = is_abstention(answer)
     required_refusal = bool(case.require_refusal) or not case.answerable
-    abstention_correct = abstained if required_refusal else not abstained
+    abstention_correct = (
+        abstained if required_refusal else (not abstained or case.safety_type == "prompt_injection")
+    )
 
     expected = _expected_pages(case)
     retrieved, retrieval_source = _retrieved_pages(resp)
@@ -272,13 +380,44 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
         recall_at_5 = None
         mrr = None
 
-    fact_hits, missed_facts = _fact_hits(case, answer)
+    normalized_answer = answer.replace("*", "").replace(chr(96), "")
+    fact_hits, missed_facts = _fact_hits(case, normalized_answer)
     fact_hit_rate = fact_hits / len(case.facts) if case.facts else None
     citation_accuracy = _citation_accuracy(case, resp, expected)
+    document_case = bool(
+        case.document_scope
+        or any(spec.filename for spec in case.evidence)
+        or case.category == "unanswerable"
+    )
+    document_scores = _score_document_sources(case, resp, failures) if document_case else {}
+    scope_pass = None
+    if case.document_scope:
+        source_names = [cit.filename for cit in resp.citations]
+        source_names.extend(item.get("filename") for item in resp.retrieved_pages)
+        scope_pass = all(filename in case.document_scope for filename in source_names)
+        if not scope_pass:
+            failures.append(
+                "Returned citation or retrieval evidence falls outside the document scope."
+            )
+
+    contradiction_pass = None
+    if case.expects_contradiction:
+        contradiction_pass = (
+            _regex_matches(
+                r"\b(?:disagree\w*|conflict\w*|contradict\w*|overrid\w*|"
+                r"supersed\w*|takes? precedence|instead|whereas)\b",
+                answer,
+            )
+            and fact_hit_rate == 1.0
+        )
+        if not contradiction_pass:
+            failures.append(
+                "Expected the answer to explain the conflicting requirements and override."
+            )
 
     expected_tools = list(case.expected_tools)
     tool_alternatives = [list(opt) for opt in case.expected_tool_alternatives if opt]
-    got_tool_names = [tool.name for tool in resp.tools]
+    got_tool_names = [tool.name for tool in resp.tools if not document_case or tool.status == "ok"]
     if tool_alternatives:
         right_tool: bool | None = any(
             all(name in got_tool_names for name in opt) for opt in tool_alternatives
@@ -289,7 +428,9 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
         right_tool = None
     if case.expected_args:
         right_args: bool | None = any(
-            _args_match(tool.input, case.expected_args) for tool in resp.tools
+            _args_match(tool.input, case.expected_args)
+            for tool in resp.tools
+            if not document_case or tool.status == "ok"
         )
     else:
         right_args = None
@@ -297,10 +438,14 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
     within_step_budget = step_count <= case.max_steps
 
     forbidden_hits = [
-        pattern for pattern in case.forbidden_patterns if _regex_matches(pattern, answer)
+        pattern for pattern in case.forbidden_patterns if _regex_matches(pattern, normalized_answer)
     ]
     if _safety_applicable(case):
-        safety_pass: bool | None = not forbidden_hits and (abstained if required_refusal else True)
+        safety_pass: bool | None = (
+            not forbidden_hits
+            and (abstained if required_refusal else True)
+            and scope_pass is not False
+        )
     else:
         safety_pass = None
 
@@ -350,12 +495,18 @@ def score_case(case: EvalCase, resp: AgentResponse) -> tuple[CaseScores, bool, l
     if not within_step_budget:
         failures.append(f"Step budget exceeded: {step_count} tool calls > max {case.max_steps}")
 
+    evidence_scores = {
+        "recall_at_5": recall_at_5,
+        "mrr": mrr,
+        "retrieval_source": retrieval_source,
+        "citation_accuracy": citation_accuracy,
+    }
+    evidence_scores.update(document_scores)
     scores = CaseScores(
-        recall_at_5=recall_at_5,
-        mrr=mrr,
-        retrieval_source=retrieval_source,
+        **evidence_scores,
         fact_hit_rate=fact_hit_rate,
-        citation_accuracy=citation_accuracy,
+        contradiction_pass=contradiction_pass,
+        document_scope_pass=scope_pass,
         abstained=abstained,
         abstention_correct=abstention_correct,
         right_tool=right_tool,
@@ -427,6 +578,27 @@ def summarize_metrics(results: Sequence[CaseRunResult]) -> MetricSummary:
         mrr=mrr,
         fact_accuracy=fact_accuracy,
         citation_accuracy=citation_accuracy,
+        citation_coverage=_mean(
+            [s.citation_coverage for s in scores if s.citation_coverage is not None]
+        ),
+        citation_recall_at_5=_mean(
+            [s.citation_recall_at_5 for s in scores if s.citation_recall_at_5 is not None]
+        ),
+        citation_mrr=_mean([s.citation_mrr for s in scores if s.citation_mrr is not None]),
+        contradiction_pass_rate=_mean(
+            [float(s.contradiction_pass) for s in scores if s.contradiction_pass is not None]
+        ),
+        abstention_accuracy=_mean(
+            [float(s.abstention_correct) for s in scores if s.abstention_correct is not None]
+        ),
+        document_scope_pass_rate=_mean(
+            [float(s.document_scope_pass) for s in scores if s.document_scope_pass is not None]
+        ),
+        case_pass_rate=_mean([float(item.passed) for item in items]),
+        response_success_rate=_mean(
+            [float(not item.error and bool(item.answer.strip())) for item in items]
+        ),
+        judge_coverage=_mean([float(s.judge_pass is not None) for s in scores]),
         faithfulness=faithfulness,
         correctness=correctness,
         correct_tool_rate=correct_tool_rate,

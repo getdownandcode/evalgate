@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from evalgate.adapters import call_adapter_api, load_adapter_config
+from evalgate.adapters import call_adapter_api, load_adapter_config, resolve_inventory
 from evalgate.calibrate import compute_calibration, load_human_labels_with_run_id
 from evalgate.client import call_chat_api, run_mock_bad, run_mock_good
 from evalgate.gate import (
@@ -22,7 +22,7 @@ from evalgate.gate import (
 )
 from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
 from evalgate.metrics_judge import JudgeConfig, score_with_judge
-from evalgate.models import CaseRunResult, EvalRunReport
+from evalgate.models import AgentResponse, CaseRunResult, EvalRunReport
 from evalgate.store import (
     export_runs_from_postgres,
     load_report_json,
@@ -32,11 +32,21 @@ from evalgate.store import (
 )
 from evalgate.tracing import EvalTracer
 
-DEFAULT_DATASET = Path("datasets/golden_30.jsonl")
-DEFAULT_GATES = Path("configs/gates.yaml")
-DEFAULT_LABELS = Path("datasets/human_labels_30.jsonl")
-DEFAULT_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
-DEFAULT_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
+DEFAULT_DATASET = Path("datasets/golden_harbordesk_10.jsonl")
+DEFAULT_GATES = Path("configs/harbordesk_gates.yaml")
+DEFAULT_LABELS = Path("datasets/human_labels_harbordesk_10.jsonl")
+DEFAULT_ADAPTER_CONFIG = Path("configs/adapters/workspace.yaml")
+DEFAULT_TARGET = "http://127.0.0.1:8000"
+ARCHIVE_DATASET = "golden_30.jsonl"
+ARCHIVE_GATES = Path("configs/gates.yaml")
+ARCHIVE_LABELS = Path("datasets/human_labels_30.jsonl")
+ARCHIVE_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
+
+
+def _dataset_defaults(dataset: Path) -> tuple[Path, Path, Path]:
+    if dataset.name == ARCHIVE_DATASET:
+        return ARCHIVE_GATES, ARCHIVE_LABELS, ARCHIVE_ADAPTER_CONFIG
+    return DEFAULT_GATES, DEFAULT_LABELS, DEFAULT_ADAPTER_CONFIG
 
 
 def _load_dotenv(path: Path = Path(".env")) -> None:
@@ -53,13 +63,20 @@ def _load_dotenv(path: Path = Path(".env")) -> None:
             os.environ.setdefault(key, value.strip().strip('"').strip("'"))
 
 
-def _is_compatible_baseline(run_adapter: str, baseline: EvalRunReport | None) -> bool:
-    """Only compare live_http against live_http baselines, and fixtures against fixtures."""
-    if baseline is None:
-        return False
+def _is_compatible_baseline(
+    run_adapter: str,
+    baseline: EvalRunReport,
+    dataset_path: Path,
+    target_url: str,
+    case_ids: list[str],
+) -> bool:
     run_is_live = run_adapter == "live_http"
-    base_is_live = baseline.adapter == "live_http"
-    return run_is_live == base_is_live
+    return (
+        run_is_live == (baseline.adapter == "live_http")
+        and baseline.dataset_name == dataset_path.name
+        and [case.case_id for case in baseline.cases] == case_ids
+        and (not run_is_live or (baseline.target_url or "").rstrip("/") == target_url.rstrip("/"))
+    )
 
 
 def run_evaluation(
@@ -74,6 +91,7 @@ def run_evaluation(
     labels_path: Path = DEFAULT_LABELS,
     adapter_config_path: Path | None = None,
     gate_profile: str = "auto",
+    workspace_id: str | None = None,
     is_baseline: bool = False,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
@@ -87,7 +105,9 @@ def run_evaluation(
     gate_configs, pricing = load_gate_config(gates_path, profile=resolved_profile)
     judge_cfg = JudgeConfig.from_env(judge_provider)
     raw_baseline = load_report_json(baseline_path) if baseline_path else None
-    if raw_baseline is not None and not _is_compatible_baseline(normalized_adapter, raw_baseline):
+    if raw_baseline is not None and not _is_compatible_baseline(
+        normalized_adapter, raw_baseline, dataset_path, target_url, [case.id for case in cases]
+    ):
         print(
             f"[evalgate] Ignoring incompatible baseline '{raw_baseline.run_id}' "
             f"(adapter={raw_baseline.adapter}) for {normalized_adapter} run.",
@@ -96,23 +116,40 @@ def run_evaluation(
         baseline: EvalRunReport | None = None
     else:
         baseline = raw_baseline
-    adapter_cfg = (
-        load_adapter_config(adapter_config_path)
-        if adapter_config_path and adapter_config_path.is_file()
-        else None
-    )
+    adapter_cfg = load_adapter_config(adapter_config_path) if adapter_config_path else None
+
+    inventory: dict[str, str] = {}
+    if adapter == "http":
+        if adapter_cfg is not None:
+            if workspace_id:
+                adapter_cfg = adapter_cfg.model_copy(update={"workspace_id": workspace_id})
+            inventory = resolve_inventory(target_url, cases, adapter_cfg, timeout=timeout)
+        elif any(case.document_scope for case in cases):
+            raise ValueError("Document-scoped cases require a workspace adapter.")
 
     results: list[CaseRunResult] = []
+    rate_limit_error: str | None = None
     for idx, case in enumerate(cases):
         if adapter == "http":
-            if idx > 0 and adapter_cfg is not None and adapter_cfg.delay_seconds > 0:
-                time.sleep(adapter_cfg.delay_seconds)
-            if adapter_cfg is not None:
+            if rate_limit_error:
+                resp = AgentResponse(
+                    answer="", error=f"Skipped after target rate limit: {rate_limit_error}"
+                )
+            elif adapter_cfg is not None:
+                if idx > 0 and adapter_cfg.delay_seconds > 0:
+                    time.sleep(adapter_cfg.delay_seconds)
                 resp = call_adapter_api(
-                    target_url, case, adapter_cfg, timeout=timeout, pricing=pricing
+                    target_url,
+                    case,
+                    adapter_cfg,
+                    timeout=timeout,
+                    pricing=pricing,
+                    document_ids_by_filename=inventory,
                 )
             else:
                 resp = call_chat_api(target_url, case, timeout=timeout, pricing=pricing)
+            if resp.error and resp.error.startswith("HTTP 429"):
+                rate_limit_error = resp.error
         elif adapter == "mock_good":
             resp = run_mock_good(case, pricing=pricing)
         elif adapter == "mock_bad":
@@ -121,7 +158,18 @@ def run_evaluation(
             raise ValueError(f"Unknown adapter: {adapter!r}")
 
         scores, passed, failure_reasons = score_case(case, resp)
-        if judge_cfg.enabled:
+        if (
+            adapter == "http"
+            and adapter_cfg is not None
+            and adapter_cfg.require_ranked_retrieval
+            and case.retrieval_applicable
+            and case.evidence
+            and not resp.error
+            and not resp.retrieval_observed
+        ):
+            passed = False
+            failure_reasons.append("Target omitted ranked retrieval metadata.")
+        if judge_cfg.enabled and not resp.error and resp.answer.strip():
             scores = score_with_judge(case, resp, scores, judge_cfg)
         if adapter == "http":
             status_tag = f"ERR ({resp.error})" if resp.error else ("PASS" if passed else "FAIL")
@@ -134,7 +182,7 @@ def run_evaluation(
 
         retrieved_pages = (
             resp.retrieved_pages
-            if resp.retrieved_pages
+            if scores.retrieval_source != "citations_fallback"
             else [
                 {"company": c.company, "year": c.year, "page": c.page}
                 for c in resp.citations
@@ -168,6 +216,8 @@ def run_evaluation(
         )
 
     metrics = summarize_metrics(results)
+    if not judge_cfg.enabled:
+        metrics.judge_coverage = None
     gate_results, passed_gate = evaluate_gates(
         metrics, baseline.metrics if baseline else None, gate_configs
     )
@@ -226,21 +276,24 @@ def run_evaluation(
 def _cmd_run(args: argparse.Namespace) -> int:
     target_url = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
     baseline_path = Path(args.baseline) if args.baseline else None
+    dataset_path = Path(args.dataset)
+    default_gates, default_labels, default_config = _dataset_defaults(dataset_path)
     adapter_cfg_path = (
         Path(args.adapter_config)
         if args.adapter_config
-        else (DEFAULT_ADAPTER_CONFIG if args.adapter == "http" else None)
+        else (default_config if args.adapter == "http" else None)
     )
     report, baseline = run_evaluation(
         adapter=args.adapter,
         label=args.label,
-        dataset_path=Path(args.dataset),
-        gates_path=Path(args.gates),
+        dataset_path=dataset_path,
+        gates_path=Path(args.gates) if args.gates else default_gates,
         target_url=target_url,
         baseline_path=baseline_path,
         judge_provider=args.judge_provider,
-        labels_path=Path(args.labels),
+        labels_path=Path(args.labels) if args.labels else default_labels,
         adapter_config_path=adapter_cfg_path,
+        workspace_id=args.workspace_id or os.getenv("EVAL_WORKSPACE_ID"),
         gate_profile=args.gate_profile,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
@@ -261,7 +314,10 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     if report is None:
         print(f"Report not found: {args.report}", file=sys.stderr)
         return 2
-    labels, calibrated_run_id = load_human_labels_with_run_id(Path(args.labels))
+    _, default_labels, _ = _dataset_defaults(Path(report.dataset_name))
+    labels, calibrated_run_id = load_human_labels_with_run_id(
+        Path(args.labels) if args.labels else default_labels
+    )
     result = compute_calibration(
         report.cases,
         labels,
@@ -276,16 +332,18 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
 def _cmd_build_snapshots(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     dataset = Path(args.dataset)
-    gates = Path(args.gates)
+    default_gates, default_labels, default_config = _dataset_defaults(dataset)
+    gates = Path(args.gates) if args.gates else default_gates
     target = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
 
     baseline, _ = run_evaluation(
         adapter="mock_good",
-        label="Baseline fixture (v1)",
+        label="Baseline fixture",
         dataset_path=dataset,
         gates_path=gates,
         target_url=target,
         judge_provider="none",
+        labels_path=default_labels,
         is_baseline=True,
     )
     save_report_json(baseline, data_dir / "baseline.json")
@@ -295,13 +353,15 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
         live_baseline = data_dir / "live_baseline.json"
         live, _ = run_evaluation(
             adapter="http",
-            label="Live Project 1 run",
+            label="Live evaluation",
             dataset_path=dataset,
             gates_path=gates,
             target_url=target,
             baseline_path=live_baseline if live_baseline.is_file() else None,
             judge_provider=args.judge_provider,
-            adapter_config_path=DEFAULT_ADAPTER_CONFIG,
+            adapter_config_path=default_config,
+            workspace_id=os.getenv("EVAL_WORKSPACE_ID"),
+            labels_path=default_labels,
             gate_profile="live",
             timeout=args.timeout,
         )
@@ -315,6 +375,7 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
         target_url=target,
         baseline_path=data_dir / "baseline.json",
         judge_provider="none",
+        labels_path=default_labels,
     )
     entries.append(("regression.json", regression))
     entries.append(("baseline.json", baseline))
@@ -327,10 +388,12 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_postgres(args: argparse.Namespace) -> int:
+    dataset = Path(args.dataset)
+    _, default_labels, _ = _dataset_defaults(dataset)
     reports = export_runs_from_postgres(
         Path(args.data_dir),
-        dataset_path=Path(args.dataset),
-        labels_path=Path(args.labels),
+        dataset_path=dataset,
+        labels_path=Path(args.labels) if args.labels else default_labels,
         limit=args.limit,
     )
     if not reports:
@@ -346,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_run = sub.add_parser("run", help="Run evaluation suite and enforce quality gates")
-    p_run.add_argument("--adapter", choices=["http", "mock_good", "mock_bad"], default="mock_good")
+    p_run.add_argument("--adapter", choices=["http", "mock_good", "mock_bad"], default="http")
     p_run.add_argument(
         "--adapter-config",
         default="",
@@ -354,7 +417,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_run.add_argument("--label", default="eval run")
     p_run.add_argument("--dataset", default=str(DEFAULT_DATASET))
-    p_run.add_argument("--gates", default=str(DEFAULT_GATES))
+    p_run.add_argument("--gates", default="")
+    p_run.add_argument("--workspace-id", default="")
     p_run.add_argument("--target-url", default="")
     p_run.add_argument("--baseline", default="")
     p_run.add_argument(
@@ -363,8 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="Gate threshold profile (auto uses 'live' for http, 'ci' for mock adapters)",
     )
-    p_run.add_argument("--judge-provider", default=None)
-    p_run.add_argument("--labels", default=str(DEFAULT_LABELS))
+    p_run.add_argument("--judge-provider", default="none")
+    p_run.add_argument("--labels", default="")
     p_run.add_argument("--output", default="")
     p_run.add_argument("--comment-out", default="")
     p_run.add_argument("--is-baseline", action="store_true")
@@ -373,15 +437,15 @@ def main(argv: list[str] | None = None) -> int:
 
     p_cal = sub.add_parser("calibrate", help="Measure LLM judge agreement against human labels")
     p_cal.add_argument("--report", required=True)
-    p_cal.add_argument("--labels", default=str(DEFAULT_LABELS))
+    p_cal.add_argument("--labels", default="")
     p_cal.set_defaults(func=_cmd_calibrate)
 
     p_snap = sub.add_parser("build-snapshots", help="Generate JSON snapshots for the dashboard")
     p_snap.add_argument("--data-dir", default="web/public/data")
     p_snap.add_argument("--dataset", default=str(DEFAULT_DATASET))
-    p_snap.add_argument("--gates", default=str(DEFAULT_GATES))
+    p_snap.add_argument("--gates", default="")
     p_snap.add_argument("--target-url", default="")
-    p_snap.add_argument("--judge-provider", default=None)
+    p_snap.add_argument("--judge-provider", default="none")
     p_snap.add_argument("--include-live", action="store_true")
     p_snap.add_argument("--timeout", type=float, default=45.0)
     p_snap.set_defaults(func=_cmd_build_snapshots)
@@ -389,12 +453,16 @@ def main(argv: list[str] | None = None) -> int:
     p_exp = sub.add_parser("export-postgres", help="Export real runs from Postgres to web JSON")
     p_exp.add_argument("--data-dir", default="web/public/data")
     p_exp.add_argument("--dataset", default=str(DEFAULT_DATASET))
-    p_exp.add_argument("--labels", default=str(DEFAULT_LABELS))
+    p_exp.add_argument("--labels", default="")
     p_exp.add_argument("--limit", type=int, default=12)
     p_exp.set_defaults(func=_cmd_export_postgres)
 
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError) as exc:
+        print(f"[evalgate] {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

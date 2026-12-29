@@ -1,0 +1,24 @@
+name: workspace
+protocol: sse
+endpoint: /api/chat
+timeout: 45
+retries: 0
+workspace_id: sample
+require_ranked_retrieval: true
+inventory:
+  endpoint: /api/workspaces/{{workspace_id}}/documents
+  items: documents
+  filename: filename
+  document_id: id
+  status: status
+  ready_status: ready
+request_template:
+  question: "{{question}}"
+  workspace_id: "{{workspace_id}}"
+  document_ids: "{{document_ids}}"
+response_map:
+  answer: answer
+  answer_model: answer_model
+  citations: citations
+  tools: tools
+  retrieved_pages: retrieved_sources
