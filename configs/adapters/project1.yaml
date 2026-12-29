@@ -1,0 +1,24 @@
+# Default adapter matching Project 1 (agentic-rag-platform) POST /api/chat SSE contract.
+name: project1-sse
+protocol: sse
+endpoint: /api/chat
+method: POST
+timeout: 45
+retries: 1
+omit_null: true
+request_template:
+  question: "{{question}}"
+  company: "{{company}}"
+  year: "{{year}}"
+sse_event: answer
+sse_error_event: error
+response_map:
+  answer: answer
+  answer_model: answer_model
+  citations: citations
+  tools: tools
+  retrieved_pages: retrieved_pages
+  tokens_input: usage.prompt_tokens
+  tokens_output: usage.completion_tokens
+  cost_usd: cost_usd
+  error: message

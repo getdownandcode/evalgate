@@ -90,11 +90,18 @@ export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
         </div>
 
         {cal?.status === "calibrated" ? (
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat label="Agreement" value={fmtPct(cal.agreement_rate, 1)} />
-            <MiniStat label="Cohen’s κ" value={fmtRatio(cal.cohens_kappa, 2)} />
-            <MiniStat label="F1 score" value={fmtRatio(cal.f1, 2)} />
-            <MiniStat label="Matched labels" value={String(cal.matched_count)} />
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <MiniStat label="Agreement" value={fmtPct(cal.agreement_rate, 1)} />
+              <MiniStat label="Cohen’s κ" value={fmtRatio(cal.cohens_kappa, 2)} />
+              <MiniStat label="F1 score" value={fmtRatio(cal.f1, 2)} />
+              <MiniStat label="Matched labels" value={String(cal.matched_count)} />
+            </div>
+            <p className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
+              TP {cal.confusion.tp} · TN {cal.confusion.tn} · FP {cal.confusion.fp} · FN{" "}
+              {cal.confusion.fn} · Labels from datasets/human_labels_30.jsonl (rubric-assisted;
+              spot-check anytime).
+            </p>
           </div>
         ) : (
           <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>

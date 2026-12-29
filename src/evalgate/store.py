@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+from evalgate.calibrate import compute_calibration, load_human_labels
 from evalgate.models import (
     CaseRunResult,
     CaseScores,
@@ -157,12 +158,15 @@ def export_runs_from_postgres(
     database_url: str | None = None,
     limit: int = 12,
     dataset_path: Path | None = None,
+    labels_path: Path | None = None,
 ) -> list[EvalRunReport]:
     """Export real evaluation runs and cases straight from PostgreSQL into dashboard JSON."""
     url = (database_url or os.getenv("DATABASE_URL", "")).strip()
     if not url:
         return []
     import psycopg
+
+    human_labels = load_human_labels(labels_path) if labels_path else {}
 
     question_map: dict[str, tuple[str, str]] = {}
     if dataset_path and dataset_path.is_file():
@@ -259,6 +263,7 @@ def export_runs_from_postgres(
                         if hasattr(row[17], "isoformat")
                         else str(row[17]),
                         cases=cases,
+                        calibration=compute_calibration(cases, human_labels, bool(row[11])),
                     )
                 )
 

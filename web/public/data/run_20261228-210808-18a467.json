@@ -2559,5 +2559,20 @@
       "error": null
     }
   ],
-  "calibration": null
+  "calibration": {
+    "status": "calibrated",
+    "labeled_count": 30,
+    "matched_count": 29,
+    "agreement_rate": 1.0,
+    "cohens_kappa": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "confusion": {
+      "tp": 14,
+      "tn": 15,
+      "fp": 0,
+      "fn": 0
+    }
+  }
 }

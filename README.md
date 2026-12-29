@@ -58,6 +58,28 @@ Export saved runs from PostgreSQL into the dashboard JSON folder:
 uv run --no-sync python -m evalgate export-postgres --data-dir web/public/data
 ```
 
+## Target any agent (pluggable adapter)
+
+EvalGate isn't tied to Project 1. Point `--adapter-config` at any HTTP JSON or SSE endpoint plus your own JSONL dataset:
+
+```sh
+# Any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama, vLLM)
+TARGET_API_KEY=... uv run --no-sync python -m evalgate run \
+  --adapter http \
+  --adapter-config configs/adapters/openai_chat.yaml \
+  --target-url https://api.groq.com/openai \
+  --dataset datasets/golden_30.jsonl
+
+# Any custom REST JSON RAG endpoint (copy and edit response_map dot-paths)
+uv run --no-sync python -m evalgate run \
+  --adapter http \
+  --adapter-config configs/adapters/generic_json.yaml \
+  --target-url https://your-rag-app.example.com \
+  --dataset path/to/your_questions.jsonl
+```
+
+Presets live in `configs/adapters/` (`project1.yaml`, `generic_json.yaml`, `openai_chat.yaml`).
+
 ## Environment variables / GitHub Secrets
 
 Core tests run without keys. Add these to `.env` (local) and **Repo Settings → Secrets and variables → Actions** (CI):

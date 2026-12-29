@@ -1,0 +1,23 @@
+# Any OpenAI-compatible Chat Completions endpoint (OpenAI, Groq, OpenRouter, Ollama, vLLM).
+# Set TARGET_API_KEY (and override --target-url, e.g. https://api.groq.com/openai).
+name: openai-chat-compat
+protocol: json
+endpoint: /v1/chat/completions
+method: POST
+timeout: 45
+retries: 1
+omit_null: true
+headers:
+  Authorization: "Bearer ${TARGET_API_KEY}"
+request_template:
+  model: "openai/gpt-oss-120b"
+  temperature: 0
+  messages:
+    - role: user
+      content: "{{question}}"
+response_map:
+  answer: choices.0.message.content
+  answer_model: model
+  tokens_input: usage.prompt_tokens
+  tokens_output: usage.completion_tokens
+  error: error.message

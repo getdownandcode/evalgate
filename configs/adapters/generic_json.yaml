@@ -1,0 +1,25 @@
+# Generic REST JSON RAG endpoint adapter.
+# Copy and tweak endpoint, headers, request_template, and response_map for your own agent.
+name: generic-json-rag
+protocol: json
+endpoint: /ask
+method: POST
+timeout: 45
+retries: 1
+omit_null: true
+headers:
+  Authorization: "Bearer ${TARGET_API_KEY}"
+request_template:
+  query: "{{question}}"
+  company: "{{company}}"
+  year: "{{year}}"
+response_map:
+  answer: answer
+  answer_model: model
+  citations: citations
+  tools: tools
+  retrieved_pages: retrieved_pages
+  tokens_input: usage.input_tokens
+  tokens_output: usage.output_tokens
+  cost_usd: usage.cost_usd
+  error: error

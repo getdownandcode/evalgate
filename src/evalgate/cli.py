@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from evalgate.adapters import call_adapter_api, load_adapter_config
 from evalgate.calibrate import compute_calibration, load_human_labels
 from evalgate.client import call_chat_api, run_mock_bad, run_mock_good
 from evalgate.gate import (
@@ -33,6 +34,7 @@ from evalgate.tracing import EvalTracer
 DEFAULT_DATASET = Path("datasets/golden_30.jsonl")
 DEFAULT_GATES = Path("configs/gates.yaml")
 DEFAULT_LABELS = Path("datasets/human_labels_30.jsonl")
+DEFAULT_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
 DEFAULT_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 
 
@@ -60,6 +62,7 @@ def run_evaluation(
     baseline_path: Path | None = None,
     judge_provider: str | None = None,
     labels_path: Path = DEFAULT_LABELS,
+    adapter_config_path: Path | None = None,
     is_baseline: bool = False,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
@@ -67,11 +70,21 @@ def run_evaluation(
     gate_configs, pricing = load_gate_config(gates_path)
     judge_cfg = JudgeConfig.from_env(judge_provider)
     baseline = load_report_json(baseline_path) if baseline_path else None
+    adapter_cfg = (
+        load_adapter_config(adapter_config_path)
+        if adapter_config_path and adapter_config_path.is_file()
+        else None
+    )
 
     results: list[CaseRunResult] = []
     for case in cases:
         if adapter == "http":
-            resp = call_chat_api(target_url, case, timeout=timeout, pricing=pricing)
+            if adapter_cfg is not None:
+                resp = call_adapter_api(
+                    target_url, case, adapter_cfg, timeout=timeout, pricing=pricing
+                )
+            else:
+                resp = call_chat_api(target_url, case, timeout=timeout, pricing=pricing)
         elif adapter == "mock_good":
             resp = run_mock_good(case, pricing=pricing)
         elif adapter == "mock_bad":
@@ -170,6 +183,11 @@ def run_evaluation(
 def _cmd_run(args: argparse.Namespace) -> int:
     target_url = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
     baseline_path = Path(args.baseline) if args.baseline else None
+    adapter_cfg_path = (
+        Path(args.adapter_config)
+        if args.adapter_config
+        else (DEFAULT_ADAPTER_CONFIG if args.adapter == "http" else None)
+    )
     report, baseline = run_evaluation(
         adapter=args.adapter,
         label=args.label,
@@ -179,6 +197,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         baseline_path=baseline_path,
         judge_provider=args.judge_provider,
         labels_path=Path(args.labels),
+        adapter_config_path=adapter_cfg_path,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
     )
@@ -258,6 +277,7 @@ def _cmd_export_postgres(args: argparse.Namespace) -> int:
     reports = export_runs_from_postgres(
         Path(args.data_dir),
         dataset_path=Path(args.dataset),
+        labels_path=Path(args.labels),
         limit=args.limit,
     )
     if not reports:
@@ -274,6 +294,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="Run evaluation suite and enforce quality gates")
     p_run.add_argument("--adapter", choices=["http", "mock_good", "mock_bad"], default="mock_good")
+    p_run.add_argument(
+        "--adapter-config",
+        default="",
+        help="Path to YAML adapter spec (e.g. configs/adapters/openai_chat.yaml)",
+    )
     p_run.add_argument("--label", default="eval run")
     p_run.add_argument("--dataset", default=str(DEFAULT_DATASET))
     p_run.add_argument("--gates", default=str(DEFAULT_GATES))
@@ -305,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     p_exp = sub.add_parser("export-postgres", help="Export real runs from Postgres to web JSON")
     p_exp.add_argument("--data-dir", default="web/public/data")
     p_exp.add_argument("--dataset", default=str(DEFAULT_DATASET))
+    p_exp.add_argument("--labels", default=str(DEFAULT_LABELS))
     p_exp.add_argument("--limit", type=int, default=12)
     p_exp.set_defaults(func=_cmd_export_postgres)
 

@@ -2126,5 +2126,20 @@
       "error": null
     }
   ],
-  "calibration": null
+  "calibration": {
+    "status": "judge_disabled",
+    "labeled_count": 30,
+    "matched_count": 0,
+    "agreement_rate": null,
+    "cohens_kappa": null,
+    "precision": null,
+    "recall": null,
+    "f1": null,
+    "confusion": {
+      "tp": 0,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0
+    }
+  }
 }
