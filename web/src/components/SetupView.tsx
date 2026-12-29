@@ -20,6 +20,7 @@ const SECRETS = [
 
 const COMMANDS = [
   { label: "Evaluate the HarborDesk workspace", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl --target-url http://127.0.0.1:8000 --output reports/harbordesk.json" },
+  { label: "Evaluate all 15 questions (live)", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_15.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider auto --judge-limit 1 --output reports/full-live.json" },
   { label: "Run deliberate regression check", cmd: "uv run python -m evalgate run --adapter mock_bad --baseline web/public/data/baseline.json" },
   { label: "Calibrate LLM judge vs humans", cmd: "uv run python -m evalgate calibrate --report reports/harbordesk.json" },
 ];

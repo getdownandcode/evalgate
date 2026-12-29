@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
-import type { CaseRunResult, EvalRunReport } from "../types";
+import type { CaseRunResult, EvalRunReport, RunIndexEntry } from "../types";
 import {
   formatAdapterLabel,
   formatGateFailureDetail,
@@ -19,9 +19,12 @@ interface GateViewProps {
   current: EvalRunReport;
   baseline: EvalRunReport | null;
   onInspectCase: (item: CaseRunResult) => void;
+  fullBenchmark?: RunIndexEntry;
+  liveChecks: RunIndexEntry[];
+  onSelectRun: (file:string) => void;
 }
 
-export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
+export function GateView({ current, baseline, onInspectCase, fullBenchmark, liveChecks, onSelectRun }: GateViewProps) {
   const m = current.metrics;
   const labeledCases = current.cases.filter((item) => item.grading_scope === "contract + supplied labels").length;
   const b = baseline?.metrics ?? null;
@@ -50,6 +53,23 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
 
   return (
     <div className="motion-enter space-y-6">
+      {liveChecks.some(r=>r.run_id!==current.run_id) && (
+        <div className="surface-card p-3 flex flex-wrap gap-2 items-center">
+          <span className="text-xs" style={{color:"var(--color-text-secondary)"}}>Verified live checks:</span>
+          {liveChecks.filter(r=>r.run_id!==current.run_id).map(r=>(
+            <button className="rounded border px-2 py-1 text-xs hover:underline" key={r.run_id} onClick={()=>onSelectRun(r.file)}>{r.label} · 3 cases</button>
+          ))}
+        </div>
+      )}
+      {fullBenchmark && fullBenchmark.run_id !== current.run_id && (
+        <section className="surface-card p-4 flex flex-wrap items-center gap-3 justify-between">
+          <div>
+            <h2 className="text-sm font-medium">Full HarborDesk benchmark · 15 questions</h2>
+            <p className="mt-1 text-xs" style={{color:"var(--color-text-secondary)"}}>Open the complete evaluation, with its own offline/live status and 15 pending human review rows.</p>
+          </div>
+          <button className="rounded border px-3 py-2 text-xs" onClick={()=>onSelectRun(fullBenchmark.file)}>View 15-case benchmark</button>
+        </section>
+      )}
       <section
         className={`surface-card p-5 ${current.passed_gate ? "surface-card-pass" : "surface-card-fail"}`}
         aria-label="Quality gate verdict"
@@ -88,7 +108,9 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
             <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
               {current.workspace_live_contract
                 ? `Live model contract. ${labeledCases} labeled · ${current.total_cases - labeledCases} contract-only. Factual correctness is not scored for unlabeled questions.`
-                : current.adapter === "live_http"
+                : current.adapter === "offline_rag"
+                  ? "Actual local RAG API benchmark with inference disabled. This measures retrieval, citations and deterministic answers, not live LLM quality."
+                  : current.adapter === "live_http"
                   ? "HTTP target run. This profile did not require a live model for each answer."
                   : "Offline model fixture. These checks do not measure live LLM answer quality."}
             </p>

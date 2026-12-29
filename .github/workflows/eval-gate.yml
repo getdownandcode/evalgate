@@ -17,6 +17,14 @@ on:
           - mock_good
           - mock_bad
           - http
+      suite:
+        description: Public evaluation suite (live defaults to smoke; offline always supports full)
+        type: choice
+        default: smoke
+        options:
+          - smoke
+          - full15
+          - safety
       judge_provider:
         description: Optional model judge for HTTP runs
         required: false
@@ -86,6 +94,7 @@ jobs:
           DISPATCH_LABEL: ${{ github.event.client_payload.label || '' }}
           DISPATCH_TARGET_URL: ${{ github.event.client_payload.target_url || '' }}
           INPUT_ADAPTER: ${{ github.event.inputs.adapter || '' }}
+          INPUT_SUITE: ${{ github.event.inputs.suite || '' }}
           INPUT_LABEL: ${{ github.event.inputs.label || '' }}
           GITHUB_SHA_SHORT: ${{ github.sha }}
           GITHUB_BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -125,14 +134,26 @@ jobs:
               echo "exit_code=2" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl)
+            case "${INPUT_SUITE:-smoke}" in
+              full15) DATASET=datasets/golden_harbordesk_15.jsonl ;;
+              safety) DATASET=datasets/workspace_harbordesk_safety.jsonl ;;
+              *) DATASET=datasets/workspace_harbordesk_smoke.jsonl ;;
+            esac
+            EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset "$DATASET")
             EXTRA_ARGS+=(--judge-provider "$EVAL_JUDGE_PROVIDER" --judge-limit 1 --gate-profile live)
             if [ -f web/public/data/live_baseline.json ]; then
               EXTRA_ARGS+=(--baseline web/public/data/live_baseline.json)
             fi
           else
             export DATABASE_URL= LANGFUSE_PUBLIC_KEY= LANGFUSE_SECRET_KEY=
-            EXTRA_ARGS+=(--gate-profile ci --baseline web/public/data/baseline.json)
+            case "${INPUT_SUITE:-full15}" in
+              safety) EXTRA_ARGS+=(--dataset datasets/workspace_harbordesk_safety.jsonl --gates configs/workspace_safety_gates.yaml) ;;
+              *) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_15.jsonl) ;;
+            esac
+            EXTRA_ARGS+=(--gate-profile ci)
+            if [ "${INPUT_SUITE:-full15}" != "safety" ]; then
+              EXTRA_ARGS+=(--baseline web/public/data/full15_baseline.json)
+            fi
           fi
           uv run --no-sync python -m evalgate run \
             --adapter "$ADAPTER" \

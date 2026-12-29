@@ -41,7 +41,8 @@ export function App() {
           const list = (await runsRes.json()) as RunIndexEntry[];
           if (active && list.length > 0) {
             setRuns(list);
-            setSelectedFile(list[0].file);
+            const full = list.find(r => r.total_cases === 15 && r.adapter === "live_http") ?? list.find(r => r.total_cases === 15 && r.adapter === "offline_rag");
+            setSelectedFile((full ?? list[0]).file);
           }
         }
         if (baseRes.ok) {
@@ -242,6 +243,9 @@ export function App() {
             current={current}
             baseline={current.adapter === "live_http" || current.dataset_name !== baseline?.dataset_name ? null : baseline}
             onInspectCase={setSelectedCase}
+            fullBenchmark={runs.find(r=>r.total_cases===15 && r.adapter==="live_http") ?? runs.find(r=>r.total_cases===15 && r.adapter==="offline_rag")}
+            liveChecks={runs.filter(r=>r.adapter==="live_http" && r.passed_gate && r.total_cases===3)}
+            onSelectRun={setSelectedFile}
           />
         )}
         {current && tab === "cases" && (

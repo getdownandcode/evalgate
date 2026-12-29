@@ -68,6 +68,7 @@ export function formatAdapterLabel(adapter: string): string {
   const map: Record<string, string> = {
     http: "Live HTTP",
     live_http: "Live HTTP",
+    offline_rag: "Offline RAG (no LLM)",
     mock_good: "Baseline fixture",
     mock_bad: "Regression fixture",
   };

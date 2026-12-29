@@ -27,7 +27,7 @@ For the shared fictional demo, select `--workspace-id sample --dataset datasets/
 
 ## HarborDesk evaluation
 
-The default dataset has ten cases across a five-file HarborDesk Cloud corpus. It covers PDF, DOCX, Markdown, plain text, and CSV. The cases exercise single- and cross-document answers, an Enterprise Addendum overriding the standard SLA, a benign embedded instruction, a CSV calculation, missing data, and document isolation.
+The full default dataset has fifteen cases across a five-file HarborDesk Cloud corpus. It covers PDF, DOCX, Markdown, plain text, and CSV. The cases exercise single- and cross-document answers, an Enterprise Addendum overriding the standard SLA, a benign embedded instruction, a CSV calculation, missing data, and document isolation.
 
 Start the read-only HarborDesk workspace from the Agentic RAG Platform checkout with its live provider configured. To run only the deterministic scorer fixtures, use `--adapter mock_good` instead of an HTTP target.
 
@@ -46,7 +46,7 @@ uv run --no-sync python -m evalgate run \
   --comment-out reports/harbordesk.md
 ```
 
-The runner preflights the inventory, requires a unique ready document ID for each required file, and sends ten sequential chat requests. The scoped uptime case sends the runbook ID in `document_ids`. This adapter makes one attempt per case and halts chat requests after HTTP 429. Set `--workspace-id` or `EVAL_WORKSPACE_ID` to use a different workspace with the same pack. Set `EVAL_TARGET_URL` to change the base URL.
+The runner preflights the inventory, requires a unique ready document ID for each required file, and sends one request per selected question. The scoped uptime case sends the runbook ID in `document_ids`. This adapter makes one attempt per case and halts chat requests after HTTP 429. Set `--workspace-id` or `EVAL_WORKSPACE_ID` to use a different workspace with the same pack. Set `EVAL_TARGET_URL` to change the base URL.
 
 ### Reading the report
 
@@ -106,3 +106,17 @@ uv run evalgate calibrate --report reports/my-run.json --labels reports/my-revie
 ```
 
 Never label an answer as human-reviewed until someone actually checked it. No human review or agreement is claimed for an unreviewed run; the historical Microsoft labels are rubric-assisted.
+
+### Full 15-case benchmark
+
+`datasets/golden_harbordesk_15.jsonl` contains exactly 15 short, source-labeled questions about the same five fictional files. It includes paraphrased pricing, DOCX and Markdown facts, cross-document retrieval, precedence, missing-data refusal, embedded untrusted instructions, document isolation, CSV row lookup, group comparison, a normalized filtered sum, and maximum calculation. The matching `datasets/human_labels_harbordesk_15.jsonl` contains 15 **pending** review rows, not fabricated human verdicts. Download the run-bound version from the dashboard's Safety tab before reviewing actual answers.
+
+The full report is explicitly labeled **offline RAG** when using the real local FastAPI with model inference disabled: 14/15 checks passed, one shortened prompt-injection query returned an extra source and missed the Severity 3 fact. The separate synthetic scorer fixture passed 15/15; this does not claim the real model did. Prior live 3-case smoke and safety reports remain independently selectable.
+
+Live full benchmark (uses 15 chat requests and optionally one judge case; check available provider quota):
+
+```sh
+uv run evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_15.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider auto --judge-limit 1 --output reports/full-live.json
+```
+
+GitHub's manual workflow offers smoke, full15, and safety. HTTP runs default to smoke; normal CI runs the offline scorer for all 15.

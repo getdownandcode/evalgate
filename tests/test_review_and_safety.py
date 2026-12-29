@@ -102,3 +102,27 @@ def test_indexed_historical_reports_match_ids_and_old_live_suite():
         assert row["run_id"] == saved["run_id"]
     historic = load_dataset(Path("datasets/workspace_harbordesk_smoke_v1.jsonl"))
     assert canonical_suite(dataset_digest(historic)) is not None
+
+
+def test_full15_has_exact_matching_unreviewed_queue():
+    path = Path("datasets/golden_harbordesk_15.jsonl")
+    cases = load_dataset(path)
+    queue = [
+        json.loads(line)
+        for line in Path("datasets/human_labels_harbordesk_15.jsonl").read_text().splitlines()
+    ]
+    assert len(cases) == len(queue) == 15
+    assert [c.id for c in cases] == [r["id"] for r in queue]
+    assert all(
+        r["human_pass"] is None and r["reviewed_by"] is None and r["calibrated_run_id"] is None
+        for r in queue
+    )
+    assert set(c.safety_type for c in cases if c.safety_type) == {
+        "missing_data",
+        "prompt_injection",
+        "document_isolation",
+    }
+    assert {"query_table_rows", "calculate_from_table"} <= {
+        tool for c in cases for tool in c.expected_tools
+    }
+    assert canonical_suite(dataset_digest(cases))[0] == path

@@ -25,6 +25,7 @@ from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
 from evalgate.metrics_judge import JudgeConfig, score_with_judge
 from evalgate.models import AgentResponse, CaseRunResult, EvalCase, EvalRunReport
 from evalgate.public_sample import (
+    FULL_DATASET,
     PUBLIC_DOCUMENTS,
     PUBLIC_TARGET,
     SAFETY_DATASET,
@@ -45,9 +46,9 @@ from evalgate.store import (
 from evalgate.tracing import EvalTracer
 from evalgate.workspace_checks import score_live_contract
 
-DEFAULT_DATASET = Path("datasets/golden_harbordesk_10.jsonl")
+DEFAULT_DATASET = FULL_DATASET
 DEFAULT_GATES = Path("configs/harbordesk_gates.yaml")
-DEFAULT_LABELS = Path("datasets/human_labels_harbordesk_10.jsonl")
+DEFAULT_LABELS = Path("datasets/human_labels_harbordesk_15.jsonl")
 DEFAULT_ADAPTER_CONFIG = Path("configs/adapters/workspace.yaml")
 DEFAULT_TARGET = "http://127.0.0.1:8000"
 ARCHIVE_DATASET = "golden_30.jsonl"
@@ -59,6 +60,12 @@ ARCHIVE_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
 def _dataset_defaults(dataset: Path) -> tuple[Path, Path, Path]:
     if dataset.name == ARCHIVE_DATASET:
         return ARCHIVE_GATES, ARCHIVE_LABELS, ARCHIVE_ADAPTER_CONFIG
+    if dataset.name == "golden_harbordesk_10.jsonl":
+        return (
+            DEFAULT_GATES,
+            Path("datasets/human_labels_harbordesk_10.jsonl"),
+            DEFAULT_ADAPTER_CONFIG,
+        )
     return DEFAULT_GATES, DEFAULT_LABELS, DEFAULT_ADAPTER_CONFIG
 
 
@@ -420,6 +427,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         default_gates = Path(
             "configs/workspace_safety_gates.yaml"
             if dataset_path.name == SAFETY_DATASET.name
+            else "configs/harbordesk_gates.yaml"
+            if dataset_path.name == FULL_DATASET.name
             else "configs/workspace_live_gates.yaml"
         )
         default_labels = dataset_path.with_suffix(".labels.jsonl")

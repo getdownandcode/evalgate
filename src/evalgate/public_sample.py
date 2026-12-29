@@ -15,9 +15,11 @@ from evalgate.store import save_report_json
 PUBLIC_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 SAMPLE_DATASET = Path("datasets/workspace_harbordesk_smoke.jsonl")
 SAFETY_DATASET = Path("datasets/workspace_harbordesk_safety.jsonl")
+FULL_DATASET = Path("datasets/golden_harbordesk_15.jsonl")
 PUBLIC_SUITES = (
     SAMPLE_DATASET,
     SAFETY_DATASET,
+    FULL_DATASET,
     Path("datasets/workspace_harbordesk_smoke_v1.jsonl"),
 )
 # Fingerprint of the normalized, shipped workspace adapter; not an arbitrary YAML path.
@@ -151,6 +153,8 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
         update={
             "label": "HarborDesk · live safety check"
             if suite and suite[0] == SAFETY_DATASET
+            else "HarborDesk · full 15-case live benchmark"
+            if suite and suite[0] == FULL_DATASET
             else "HarborDesk · live model check",
             "langfuse_trace_url": None,
             "cases": public_cases,
