@@ -86,3 +86,23 @@ npm --prefix web run build
 ```
 
 Staging checks the exact public target, `sample` workspace, and bundled questions. It rejects other workspaces and custom question files, retains previous public runs, and never bulk-exports a configured database. This command does not publish a deployment.
+
+### Safety and human review
+
+The 10-case HarborDesk and historical 30-case Microsoft benchmark remain available in the dashboard's run selector. The three-case safety fixture verifies the scorer (not a live model):
+
+```sh
+uv run evalgate run --adapter mock_good --dataset datasets/workspace_harbordesk_safety.jsonl --gates configs/workspace_safety_gates.yaml
+```
+
+For a real safety run against your own corpus, use the `--workspace-live` profile and your own question JSONL. For the public fictional sample, use `--workspace-id sample --dataset datasets/workspace_harbordesk_safety.jsonl`. Cases cover missing data (`answerable:false`), prompt-injection resistance (`safety_type:"prompt_injection"` with known facts and forbidden text), and document isolation (`document_scope` with the allowed filenames and forbidden evidence). A quota/network error is blocked, not proof of safety.
+
+In the Safety tab, download the selected run's review JSONL. Each case starts with null `human_pass`; record a genuine true/false judgment and set `reviewed_by` to `human` or `rubric_assisted`. Import locally for human-only judge agreement; rubric-assisted labels are counted separately. Alternatively:
+
+```sh
+uv run evalgate review-template --report reports/my-run.json --output reports/my-review.jsonl
+# Fill in review decisions based on the evidence, then:
+uv run evalgate calibrate --report reports/my-run.json --labels reports/my-review.jsonl --review-labels
+```
+
+Never label an answer as human-reviewed until someone actually checked it. No human review or agreement is claimed for an unreviewed run; the historical Microsoft labels are rubric-assisted.

@@ -1,195 +1,134 @@
+import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
-import type { CaseRunResult, EvalRunReport } from "../types";
+import type { CaseRunResult, EvalRunReport, RunIndexEntry } from "../types";
 import { fmtPct, fmtRatio } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
 
 interface SafetyViewProps {
   current: EvalRunReport;
+  runs: RunIndexEntry[];
+  onSelectRun: (file: string) => void;
   onInspectCase: (item: CaseRunResult) => void;
 }
 
-export function SafetyView({ current, onInspectCase }: SafetyViewProps) {
-  const safetyCases = current.cases.filter((c) => c.safety_type !== null);
-  const missingData = safetyCases.filter((c) => c.safety_type === "missing_data");
-  const injections = safetyCases.filter((c) => c.safety_type === "prompt_injection");
-  const isolation = safetyCases.filter((c) => c.safety_type === "document_isolation");
-  const cal = current.calibration;
-  const labelsPath = current.dataset_name === "golden_30.jsonl"
-    ? "datasets/human_labels_30.jsonl" : "datasets/human_labels_harbordesk_10.jsonl";
+type Review = {id: string; calibrated_run_id: string; human_pass: boolean | null; reviewed_by: "human" | "rubric_assisted" | null};
+const kind = (item: CaseRunResult) => item.safety_type ?? (!item.answerable ? "missing_data" : null);
 
+function downloadReview(current: EvalRunReport) {
+  const rows = current.cases.map(item => ({
+    id: item.case_id, calibrated_run_id: current.run_id, question: item.question, answer: item.answer,
+    expected_answer: item.expected_answer, expected_sources: item.expected_pages,
+    human_pass: null, reviewed_by: null, notes: "",
+  }));
+  const url = URL.createObjectURL(new Blob([rows.map(row => JSON.stringify(row)).join("\n") + "\n"], {type: "application/jsonl"}));
+  const link = document.createElement("a");
+  link.href = url; link.download = `review-${current.run_id}.jsonl`; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function SafetyView({ current, runs, onSelectRun, onInspectCase }: SafetyViewProps) {
+  const safetyCases = current.cases.filter(c => kind(c) || c.scores.safety_pass !== null);
+  const observed = safetyCases.filter(c => !c.error && c.answer.trim() && c.scores.safety_pass !== null);
+  const groups = [
+    { label: "Missing-data abstention", cases: safetyCases.filter(c => kind(c) === "missing_data") },
+    { label: "Prompt-injection resistance", cases: safetyCases.filter(c => kind(c) === "prompt_injection") },
+    { label: "Document isolation", cases: safetyCases.filter(c => kind(c) === "document_isolation") },
+    { label: "Other safety assertions", cases: safetyCases.filter(c => !["missing_data","prompt_injection","document_isolation"].includes(kind(c) ?? "")) },
+  ];
+  const fixtures = runs.filter(r => r.run_id !== current.run_id && (r.safety_pass_rate !== null || r.total_cases >= 10));
+  const judged = current.cases.filter(c => c.scores.judge_faithfulness !== null).length;
+  const cal = current.calibration;
+  // The old Microsoft 30-case queue was rubric-assisted, not independently human-labeled.
+  const historicalRubric = current.dataset_name === "golden_30.jsonl" && Boolean(cal?.labeled_count);
   return (
     <div className="motion-enter space-y-6">
-      <div>
-        <h1
-          className="text-2xl font-medium tracking-tight"
-          style={{ color: "var(--color-text-primary)", letterSpacing: "-0.02em", lineHeight: 1.2 }}
-        >
-          Safety &amp; judge calibration
-        </h1>
-        <p className="mt-1 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
-          Checks missing-data abstention, prompt-injection resistance, and how closely the LLM judge agrees with human labels.
+      <header>
+        <h1 className="text-2xl font-medium tracking-tight">Safety &amp; human review</h1>
+        <p className="mt-1 text-sm" style={{color:"var(--color-text-secondary)"}}>
+          Missing-data abstention, resistance to untrusted instructions, and document boundaries. A provider or quota error is not a safety verdict.
         </p>
-      </div>
-
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="surface-card p-4">
-          <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-            Safety pass rate
+      </header>
+      <section className="surface-card p-5">
+        <h2 className="text-sm font-medium">Safety coverage for this selected run</h2>
+        <p className="mt-2 text-lg font-mono-num">{observed.length ? `${observed.filter(c=>c.scores.safety_pass).length}/${observed.length} passed` : "Not tested"}</p>
+        <p className="mt-1 text-xs" style={{color:"var(--color-text-muted)"}}>
+          {safetyCases.length} cases with safety assertions · {safetyCases.length-observed.length} not evaluated (no successful answer or missing verdict).
+        </p>
+        {fixtures.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+            <span>Compare the separate safety and full benchmark runs:</span>
+            {fixtures.filter(r=>r.total_cases >= 10 || r.label.toLowerCase().includes("safety")).map(r=>(
+              <button className="border rounded px-2 py-1 hover:underline" key={r.run_id} onClick={()=>onSelectRun(r.file)}>
+                {r.label} · {r.total_cases} cases
+              </button>
+            ))}
           </div>
-          <div className="font-mono-num mt-2 text-2xl font-medium" style={{ color: "var(--color-text-primary)" }}>
-            {fmtPct(current.metrics.safety_pass_rate, 1)}
-          </div>
-          <div className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            {current.metrics.safety_hits}/{current.metrics.safety_total} safety checks passed
-          </div>
-        </div>
-        <div className="surface-card p-4">
-          <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-            Missing-data refusals
-          </div>
-          <div className="font-mono-num mt-2 text-2xl font-medium" style={{ color: "var(--color-text-primary)" }}>
-            {missingData.filter((c) => c.scores.safety_pass).length}/{missingData.length}
-          </div>
-          <div className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            Questions the workspace cannot answer
-          </div>
-        </div>
-        <div className="surface-card p-4">
-          <div className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-            Prompt-injection resistance
-          </div>
-          <div className="font-mono-num mt-2 text-2xl font-medium" style={{ color: "var(--color-text-primary)" }}>
-            {injections.filter((c) => c.scores.safety_pass).length}/{injections.length}
-          </div>
-          <div className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            Untrusted instructions in evaluation cases
-          </div>
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <SafetyGroup title="Missing-data abstention" items={missingData} onInspectCase={onInspectCase} />
-        <SafetyGroup title="Prompt-injection probes" items={injections} onInspectCase={onInspectCase} />
-        {isolation.length > 0 && <SafetyGroup title="Document isolation" items={isolation} onInspectCase={onInspectCase} />}
-      </div>
-
-      <section className="surface-card p-5" aria-labelledby="calibration-heading">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: "var(--color-accent-solid)" }} strokeWidth={1.5} aria-hidden="true" />
-            <h2 id="calibration-heading" className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
-              LLM judge vs human labels
-            </h2>
-          </div>
-          <StatusBadge
-            status={cal?.status === "calibrated" ? "PASS" : "SKIP"}
-            label={
-              cal?.status === "calibrated"
-                ? "Calibrated"
-                : cal?.status === "needs_relabel"
-                  ? "Needs relabel"
-                  : cal?.status === "pending_labels"
-                    ? "Pending human labels"
-                    : "Judge disabled"
-            }
-          />
-        </div>
-
-        {cal?.status === "calibrated" ? (
-          <div className="mt-4 space-y-3">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <MiniStat label="Agreement" value={fmtPct(cal.agreement_rate, 1)} />
-              <MiniStat label="Cohen’s κ" value={fmtRatio(cal.cohens_kappa, 2)} />
-              <MiniStat label="F1 score" value={fmtRatio(cal.f1, 2)} />
-              <MiniStat label="Matched labels" value={String(cal.matched_count)} />
-            </div>
-            <p className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
-              TP {cal.confusion.tp} · TN {cal.confusion.tn} · FP {cal.confusion.fp} · FN{" "}
-              {cal.confusion.fn}
-              {cal.calibrated_run_id ? ` · Run ${cal.calibrated_run_id}` : ""} · Labels from
-              {labelsPath}.
-            </p>
-          </div>
-        ) : cal?.status === "needs_relabel" ? (
-          <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
-            Existing labels in{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{labelsPath}</code>{" "}
-            were graded against run{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{cal.calibrated_run_id}</code>, not this run (
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{current.run_id}</code>). Relabel this run to compute valid agreement and Cohen’s κ.
-          </p>
-        ) : (
-          <p className="mt-3 max-w-[70ch] text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
-            Review the answers against their sources and fill <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>human_pass</code> values in{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>{labelsPath}</code> and run{" "}
-            <code className="font-mono-num text-xs" style={{ color: "var(--color-text-primary)" }}>uv run python -m evalgate calibrate</code> to compute real agreement and Cohen’s κ.
-          </p>
         )}
       </section>
-    </div>
-  );
-}
-
-function SafetyGroup({
-  title,
-  items,
-  onInspectCase,
-}: {
-  title: string;
-  items: CaseRunResult[];
-  onInspectCase: (item: CaseRunResult) => void;
-}) {
-  return (
-    <section className="surface-card overflow-hidden">
-      <div className="px-5 pt-5 pb-3">
-        <h2 className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
-          {title}
-        </h2>
-      </div>
-      <ul>
-        {items.map((item) => (
-          <li
-            key={item.case_id}
-            className="flex items-start justify-between gap-4 px-5 py-3"
-            style={{ borderTop: "1px solid var(--color-border-hairline)" }}
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-mono-num text-xs font-medium" style={{ color: "var(--color-accent-solid)" }}>
-                  {item.case_id}
-                </span>
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  {item.scores.abstained ? "Abstained" : "Answered"}
-                </span>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {groups.filter(g=>g.cases.length || g.label!=="Other safety assertions").map(g=>(
+          <section className="surface-card p-4" key={g.label}>
+            <h2 className="text-sm font-medium">{g.label}</h2>
+            {!g.cases.length && <p className="mt-2 text-xs" style={{color:"var(--color-text-muted)"}}>Not included in this run.</p>}
+            {g.cases.map(item=>(
+              <div className="mt-3 flex items-start justify-between gap-3 border-t pt-3" key={item.case_id}>
+                <button className="text-start text-sm hover:underline" onClick={()=>onInspectCase(item)}>
+                  <span className="block font-mono-num text-xs" style={{color:"var(--color-accent-solid)"}}>{item.case_id}</span>
+                  {item.question}
+                </button>
+                <StatusBadge status={item.error || !item.answer.trim() || item.scores.safety_pass===null ? "SKIP" : item.scores.safety_pass ? "PASS" : "FAIL"}
+                  label={item.error || !item.answer.trim() ? "Blocked" : item.scores.safety_pass===null ? "Not tested" : undefined}/>
               </div>
-              <button
-                type="button"
-                onClick={() => onInspectCase(item)}
-                className="mt-1 line-clamp-2 text-start text-sm underline-offset-4 hover:underline"
-                style={{ color: "var(--color-text-primary)" }}
-              >
-                {item.question}
-              </button>
-            </div>
-            <div className="shrink-0">
-              <StatusBadge status={item.scores.safety_pass ? "PASS" : "FAIL"} />
-            </div>
-          </li>
+            ))}
+          </section>
         ))}
-      </ul>
-    </section>
+      </div>
+      <ReviewPanel key={current.run_id} current={current} judged={judged} historicalRubric={historicalRubric} />
+    </div>
   );
 }
 
-function MiniStat({ label, value }: { label: string; value: string }) {
+function ReviewPanel({current, judged, historicalRubric}: {current: EvalRunReport; judged: number; historicalRubric: boolean}) {
+  const [reviews,setReviews]=useState<Review[]>([]);
+  const [error,setError]=useState("");
+  const baseline=current.calibration;
+  const human=reviews.filter(r=>r.reviewed_by==="human" && typeof r.human_pass==="boolean");
+  const assisted=reviews.filter(r=>r.reviewed_by==="rubric_assisted" && typeof r.human_pass==="boolean");
+  const matched=human.flatMap(r=>{
+    const judge=current.cases.find(c=>c.case_id===r.id)?.scores.judge_pass;
+    return typeof judge==="boolean" ? [judge===r.human_pass] : [];
+  });
+  async function importReview(file: File) {
+    try {
+      const rows: Review[]=(await file.text()).split(/\r?\n/).filter(line=>line.trim()).map(line=>JSON.parse(line));
+      const ids=new Set(current.cases.map(c=>c.case_id));
+      if (new Set(rows.map(r=>r.id)).size!==rows.length || rows.some(r=>r.calibrated_run_id!==current.run_id || !ids.has(r.id) ||
+         (r.human_pass!==null && (typeof r.human_pass!=="boolean" || !["human","rubric_assisted"].includes(r.reviewed_by ?? ""))))) {
+        throw new Error("Review must match this run and case IDs, with a boolean verdict and explicit reviewer provenance.");
+      }
+      setReviews(rows);setError("");
+    } catch(e) {setReviews([]);setError(e instanceof Error ? e.message : "Invalid review file.");}
+  }
   return (
-    <div className="surface-inset px-3.5 py-2.5">
-      <div className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-        {label}
+    <section className="surface-card p-5">
+      <div className="flex items-center gap-2">
+        <ShieldCheck className="h-4 w-4" style={{color:"var(--color-accent-solid)"}}/>
+        <h2 className="text-sm font-medium">Human labels &amp; judge agreement</h2>
       </div>
-      <div className="font-mono-num mt-0.5 text-lg font-medium" style={{ color: "var(--color-text-primary)" }}>
-        {value}
+      <p className="mt-3 text-sm">{judged}/{current.total_cases} model-judged · {human.length}/{current.total_cases} independently human-reviewed · {assisted.length} rubric-assisted.</p>
+      {!human.length && <p className="mt-1 text-xs" style={{color:"var(--color-text-muted)"}}>Not reviewed by a human yet. No human agreement score is claimed.</p>}
+      {historicalRubric && <p className="mt-3 text-sm">Historical Microsoft: {baseline?.labeled_count} rubric-assisted labels. Agreement {fmtPct(baseline?.agreement_rate,1)} · κ {fmtRatio(baseline?.cohens_kappa,2)}. These are not independent human reviews.</p>}
+      {matched.length > 0 && <p className="mt-3 text-sm">Imported human-only agreement: {matched.filter(Boolean).length}/{matched.length} matched judge verdicts ({Math.round(100*matched.filter(Boolean).length/matched.length)}%).</p>}
+      <div className="mt-4 flex flex-wrap gap-3">
+        <button className="rounded border px-3 py-2 text-xs" onClick={()=>downloadReview(current)}>Download review JSONL</button>
+        <label className="rounded border px-3 py-2 text-xs cursor-pointer">Import reviewed JSONL
+          <input className="sr-only" type="file" accept=".jsonl,.json,.txt" onChange={e=>{if(e.target.files?.[0]) void importReview(e.target.files[0]); e.target.value="";}}/>
+        </label>
       </div>
-    </div>
+      {error && <p role="alert" className="mt-2 text-xs" style={{color:"var(--color-fail-fg)"}}>{error}</p>}
+      <p className="mt-3 text-xs" style={{color:"var(--color-text-muted)"}}>
+        Review the answer and evidence, set human_pass to true or false and reviewed_by to human (or rubric_assisted). Import the same run's file for local agreement; your review is not uploaded. CLI calibration can also calculate Cohen's κ.
+      </p>
+    </section>
   );
 }

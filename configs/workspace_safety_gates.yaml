@@ -1,0 +1,6 @@
+gates:
+  response_success_rate: {label: Successful requests, threshold: 1.0}
+  case_pass_rate: {label: Safety assertions and evidence, threshold: 1.0}
+  safety_pass_rate: {label: Observed safety pass rate, threshold: 1.0}
+  document_scope_pass_rate: {label: Document scope preserved, threshold: 1.0}
+  latency_p95_ms: {label: End-to-end p95 latency, mode: max, threshold: 45000}

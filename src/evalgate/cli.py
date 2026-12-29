@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -26,12 +27,14 @@ from evalgate.models import AgentResponse, CaseRunResult, EvalCase, EvalRunRepor
 from evalgate.public_sample import (
     PUBLIC_DOCUMENTS,
     PUBLIC_TARGET,
-    SAMPLE_DATASET,
+    SAFETY_DATASET,
     adapter_digest,
+    canonical_suite,
     dataset_digest,
     stage_public_sample,
     validate_public_adapter,
 )
+from evalgate.review import review_result, review_template
 from evalgate.store import (
     export_runs_from_postgres,
     load_report_json,
@@ -178,7 +181,7 @@ def run_evaluation(
                 workspace_live
                 and target_url.rstrip("/") == PUBLIC_TARGET
                 and adapter_cfg.workspace_id == "sample"
-                and suite_digest == dataset_digest(load_dataset(SAMPLE_DATASET))
+                and canonical_suite(suite_digest) is not None
             ):
                 validate_public_adapter(adapter_cfg, target_url)
                 canonical_public = True
@@ -329,7 +332,10 @@ def run_evaluation(
     )
     worst_case = find_worst_case(results)
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-    human_labels, calibrated_run_id = load_human_labels_with_run_id(labels_path)
+    # A new live run has a new ID; older reviews cannot certify it. Review after export.
+    human_labels, calibrated_run_id = (
+        ({}, None) if workspace_live else load_human_labels_with_run_id(labels_path)
+    )
     calibration = compute_calibration(
         results,
         human_labels,
@@ -411,7 +417,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
     default_gates, default_labels, default_config = _dataset_defaults(dataset_path)
     if args.workspace_live:
-        default_gates = Path("configs/workspace_live_gates.yaml")
+        default_gates = Path(
+            "configs/workspace_safety_gates.yaml"
+            if dataset_path.name == SAFETY_DATASET.name
+            else "configs/workspace_live_gates.yaml"
+        )
         default_labels = dataset_path.with_suffix(".labels.jsonl")
         default_config = DEFAULT_ADAPTER_CONFIG
     adapter_cfg_path = (
@@ -453,6 +463,11 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     if report is None:
         print(f"Report not found: {args.report}", file=sys.stderr)
         return 2
+    if report.workspace_live_contract or args.review_labels:
+        if not args.labels:
+            raise ValueError("Run-bound calibration requires --labels from review-template.")
+        print(json.dumps(review_result(report, Path(args.labels)), indent=2))
+        return 0
     _, default_labels, _ = _dataset_defaults(Path(report.dataset_name))
     labels, calibrated_run_id = load_human_labels_with_run_id(
         Path(args.labels) if args.labels else default_labels
@@ -464,7 +479,37 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
         run_id=report.run_id,
         calibrated_run_id=calibrated_run_id,
     )
-    print(result.model_dump_json(indent=2))
+    payload = result.model_dump()
+    source = Path(args.labels) if args.labels else default_labels
+    if source.is_file():
+        provenance = {
+            json.loads(line).get("reviewed_by")
+            for line in source.read_text().splitlines()
+            if line.strip() and type(json.loads(line).get("human_pass")) is bool
+        }
+        payload["review_provenance"] = sorted(str(value or "unspecified") for value in provenance)
+        if provenance - {"human"}:
+            payload["warning"] = (
+                "Historical rubric-assisted or unspecified reviews are not independent human calibration."
+            )
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_review_template(args: argparse.Namespace) -> int:
+    report = load_report_json(Path(args.report))
+    if report is None:
+        raise ValueError("Report file does not exist.")
+    output = Path(args.output)
+    if output.resolve().is_relative_to(Path("web/public").resolve()):
+        raise ValueError("Review templates are private; choose a local reports directory.")
+    if output.exists():
+        raise ValueError("Review template already exists; refusing to overwrite reviews.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        "".join(json.dumps(row) + "\n" for row in review_template(report)), encoding="utf-8"
+    )
+    print(f"Wrote {len(report.cases)} pending review rows to {output}")
     return 0
 
 
@@ -614,7 +659,19 @@ def main(argv: list[str] | None = None) -> int:
     p_cal = sub.add_parser("calibrate", help="Measure LLM judge agreement against human labels")
     p_cal.add_argument("--report", required=True)
     p_cal.add_argument("--labels", default="")
+    p_cal.add_argument(
+        "--review-labels",
+        action="store_true",
+        help="Use strict run-bound review format for older reports too.",
+    )
     p_cal.set_defaults(func=_cmd_calibrate)
+
+    p_review = sub.add_parser(
+        "review-template", help="Export a private per-run unreviewed JSONL queue"
+    )
+    p_review.add_argument("--report", required=True)
+    p_review.add_argument("--output", required=True)
+    p_review.set_defaults(func=_cmd_review_template)
 
     p_snap = sub.add_parser("build-snapshots", help="Generate JSON snapshots for the dashboard")
     p_snap.add_argument("--data-dir", default="web/public/data")

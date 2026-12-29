@@ -248,7 +248,7 @@ export function App() {
           <CasesView cases={current.cases} onInspectCase={setSelectedCase} />
         )}
         {current && tab === "safety" && (
-          <SafetyView current={current} onInspectCase={setSelectedCase} />
+          <SafetyView current={current} runs={runs} onSelectRun={setSelectedFile} onInspectCase={setSelectedCase} />
         )}
         {tab === "setup" && <SetupView />}
       </main>

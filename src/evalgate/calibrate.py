@@ -126,7 +126,7 @@ def compute_calibration(
     p_judge_neg = (tn + fn) / n
     p_human_neg = (tn + fp) / n
     pe = (p_judge_pos * p_human_pos) + (p_judge_neg * p_human_neg)
-    kappa = 1.0 if abs(1.0 - pe) < 1e-12 else (po - pe) / (1.0 - pe)
+    kappa = None if abs(1.0 - pe) < 1e-12 else (po - pe) / (1.0 - pe)
 
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
@@ -138,7 +138,7 @@ def compute_calibration(
         labeled_count=len(human_labels),
         matched_count=n,
         agreement_rate=round(po, 4),
-        cohens_kappa=round(kappa, 4),
+        cohens_kappa=round(kappa, 4) if kappa is not None else None,
         precision=round(precision, 4),
         recall=round(recall, 4),
         f1=round(f1, 4),

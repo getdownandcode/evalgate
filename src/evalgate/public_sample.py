@@ -14,6 +14,12 @@ from evalgate.store import save_report_json
 
 PUBLIC_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 SAMPLE_DATASET = Path("datasets/workspace_harbordesk_smoke.jsonl")
+SAFETY_DATASET = Path("datasets/workspace_harbordesk_safety.jsonl")
+PUBLIC_SUITES = (
+    SAMPLE_DATASET,
+    SAFETY_DATASET,
+    Path("datasets/workspace_harbordesk_smoke_v1.jsonl"),
+)
 # Fingerprint of the normalized, shipped workspace adapter; not an arbitrary YAML path.
 PUBLIC_ADAPTER_DIGEST = "d83aaed40673ca3dc758110b1208696f18a38e9251c392497c27ff713b13252e"
 PUBLIC_DOCUMENTS = {
@@ -96,15 +102,25 @@ def sanitize_case(case, canonical):
     )
 
 
+def canonical_suite(digest: str | None) -> tuple[Path, list[EvalCase]] | None:
+    for path in PUBLIC_SUITES:
+        cases = load_dataset(path)
+        if digest == dataset_digest(cases):
+            return path, cases
+    return None
+
+
 def dataset_digest(cases: list[EvalCase]) -> str:
     content = "\n".join(c.model_dump_json(exclude_unset=True) for c in cases)
     return hashlib.sha256(content.encode()).hexdigest()
 
 
 def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
-    canonical = load_dataset(SAMPLE_DATASET)
+    suite = canonical_suite(report.dataset_digest)
+    canonical = suite[1] if suite else []
     if not (
-        report.workspace_live_contract
+        suite is not None
+        and report.workspace_live_contract
         and report.adapter == "live_http"
         and report.workspace_id == "sample"
         and (report.target_url or "").rstrip("/") == PUBLIC_TARGET
@@ -133,7 +149,9 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
         )
     public = report.model_copy(
         update={
-            "label": "HarborDesk · live model check",
+            "label": "HarborDesk · live safety check"
+            if suite and suite[0] == SAFETY_DATASET
+            else "HarborDesk · live model check",
             "langfuse_trace_url": None,
             "cases": public_cases,
             "worst_case": worst,
