@@ -44,6 +44,13 @@ gates:
     max_drop: 0.10
     required: false
 
+  correctness:
+    label: "Correctness"
+    mode: min
+    threshold: 0.75
+    max_drop: 0.10
+    required: true
+
   correct_tool_rate:
     label: "Correct tool"
     mode: min

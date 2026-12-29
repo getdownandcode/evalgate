@@ -93,6 +93,31 @@ Core tests run without keys. Add these to `.env` (local) and **Repo Settings →
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | Secret | Langfuse Cloud tracing (`langfuse>=5.0`) |
 | `LANGFUSE_BASE_URL` | Variable | Region URL (e.g. `https://jp.cloud.langfuse.com`) |
 
+## Auto-run on direct pushes to Project 1's `main`
+
+EvalGate CI runs on:
+- **PRs and pushes to `evalgate`'s `main`** (fast deterministic check)
+- **`repository_dispatch` (`target-deployed`)**, **daily cron (`03:00 UTC`)**, and **manual `workflow_dispatch` (`adapter=http`)** — runs live against Project 1 with Gemini/Groq judge, saves to Postgres + Langfuse, and **automatically refreshes GitHub Pages**.
+
+To trigger EvalGate automatically whenever you push directly to **Project 1's `main`** (no PR needed), add `.github/workflows/notify-evalgate.yml` in Project 1 and set a fine-grained token secret `EVALGATE_DISPATCH_TOKEN` (with `contents: write` on `evalgate`):
+
+```yaml
+name: Notify EvalGate
+on:
+  push:
+    branches: [main]
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ secrets.EVALGATE_DISPATCH_TOKEN }}" \
+            https://api.github.com/repos/getdownandcode/evalgate/dispatches \
+            -d '{"event_type":"target-deployed","client_payload":{"label":"Project 1 main (${{ github.sha }})"}}'
+```
+
 ## Extra commands
 
 - **Judge vs human calibration:** fill `human_pass` in `datasets/human_labels_30.jsonl`, then run `uv run --no-sync python -m evalgate calibrate --report reports/live.json`.

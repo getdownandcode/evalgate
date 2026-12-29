@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  repository_dispatch:
+    types: [target-deployed]
+  schedule:
+    # Daily live drift check against Project 1 (03:00 UTC)
+    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       adapter:
@@ -24,6 +29,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  actions: write
 
 concurrency:
   group: evalgate-${{ github.ref }}
@@ -66,6 +72,8 @@ jobs:
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           GITHUB_PR_TITLE: ${{ github.event.pull_request.title || '' }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_LABEL: ${{ github.event.client_payload.label || '' }}
+          DISPATCH_TARGET_URL: ${{ github.event.client_payload.target_url || '' }}
           INPUT_ADAPTER: ${{ github.event.inputs.adapter || '' }}
           INPUT_LABEL: ${{ github.event.inputs.label || '' }}
           GITHUB_SHA_SHORT: ${{ github.sha }}
@@ -74,12 +82,23 @@ jobs:
           set +e
           ADAPTER="$INPUT_ADAPTER"
           LABEL="$INPUT_LABEL"
+          if [ -n "$DISPATCH_TARGET_URL" ]; then
+            export EVAL_TARGET_URL="$DISPATCH_TARGET_URL"
+          fi
           if [ -z "$ADAPTER" ]; then
-            ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
+            if [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ] || [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              ADAPTER="http"
+            else
+              ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
+            fi
           fi
           if [ -z "$LABEL" ]; then
             if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
               LABEL="PR #${GITHUB_PR_NUMBER}: ${GITHUB_PR_TITLE}"
+            elif [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ]; then
+              LABEL="${DISPATCH_LABEL:-Project 1 push to main}"
+            elif [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              LABEL="Daily live check"
             else
               LABEL=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/gates.yaml')); print(c.get('ci_profile',{}).get('label','main check'))")
             fi
@@ -98,6 +117,7 @@ jobs:
             $JUDGE_ARGS
           EXIT_CODE=$?
           echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "adapter=$ADAPTER" >> "$GITHUB_OUTPUT"
           if [ -f reports/pr-comment.md ]; then
             cat reports/pr-comment.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -141,6 +161,18 @@ jobs:
         with:
           name: evalgate-report
           path: reports/
+
+      - name: Refresh GitHub Pages after live eval
+        if: always() && steps.evalgate.outputs.adapter == 'http'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              ref: 'main',
+            });
 
       - name: Enforce quality gate verdict
         run: |
