@@ -4,22 +4,22 @@ import { ArrowRight, Check, Copy } from "lucide-react";
 const STEPS = [
   { title: "Pull request", detail: "Opens on GitHub with code or config change." },
   { title: "GitHub Actions", detail: "Runs ruff, pytest, and EvalGate CLI." },
-  { title: "Workspace API", detail: "Checks the inventory and sends ten sequential chat requests." },
+  { title: "Workspace API", detail: "Checks the selected workspace and runs your short question set; three cases in the shared live smoke." },
   { title: "Evaluation", detail: "Scores ranked retrieval, inline citations, facts, and refusals." },
   { title: "Gate verdict", detail: "Compares to baseline; blocks PR on regression." },
-  { title: "Persist & observe", detail: "Exports JSON, Postgres, Langfuse, and dashboard." },
+  { title: "Persist & observe", detail: "Keeps private reports local. Stages only the exact public demo for the dashboard." },
 ];
 
 const SECRETS = [
-  { name: "GEMINI_API_KEY", required: false, purpose: "Enables LLM-as-judge faithfulness & correctness scoring." },
-  { name: "DATABASE_URL", required: false, purpose: "Stores eval runs and case rows in hosted PostgreSQL (Neon/Supabase)." },
-  { name: "LANGFUSE_PUBLIC_KEY", required: false, purpose: "Sends per-case spans and scores to Langfuse Cloud." },
+  { name: "GEMINI_API_KEY", required: false, purpose: "Optional Gemini model judge; auto also supports Groq and free OpenRouter." },
+  { name: "DATABASE_URL", required: false, purpose: "Optional legacy-run storage; private workspace profiles do not export." },
+  { name: "LANGFUSE_PUBLIC_KEY", required: false, purpose: "Optional legacy tracing; disabled for private workspace profiles." },
   { name: "LANGFUSE_SECRET_KEY", required: false, purpose: "Authenticates Langfuse Cloud trace ingestion." },
   { name: "EVAL_TARGET_URL", required: false, purpose: "Sets the target base URL for a live CI run." },
 ];
 
 const COMMANDS = [
-  { label: "Evaluate the HarborDesk workspace", cmd: "uv run python -m evalgate run --target-url http://127.0.0.1:8000 --output reports/harbordesk.json" },
+  { label: "Evaluate the HarborDesk workspace", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl --target-url http://127.0.0.1:8000 --output reports/harbordesk.json" },
   { label: "Run deliberate regression check", cmd: "uv run python -m evalgate run --adapter mock_bad --baseline web/public/data/baseline.json" },
   { label: "Calibrate LLM judge vs humans", cmd: "uv run python -m evalgate calibrate --report reports/harbordesk.json" },
 ];
@@ -47,7 +47,7 @@ export function SetupView() {
           Architecture &amp; CI setup
         </h1>
         <p className="mt-1 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
-          The default HarborDesk check uses deterministic metrics. Configure the credentials below for an optional LLM judge, PostgreSQL history, or Langfuse traces.
+          The workspace profile checks provider provenance and citations; supplied labels enable factual checks. An optional model judge grades excerpt support. Private live reports stay local; only the canonical public sample may be staged for this dashboard.
         </p>
       </div>
 

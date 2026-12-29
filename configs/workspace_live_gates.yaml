@@ -1,0 +1,5 @@
+# Case pass includes the universal response contract and only this corpus's supplied labels.
+gates:
+  response_success_rate: {label: Successful requests, threshold: 1.0}
+  case_pass_rate: {label: Contract and supplied assertions, threshold: 1.0}
+  latency_p95_ms: {label: End-to-end p95 latency, mode: max, threshold: 45000}

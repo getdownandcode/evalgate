@@ -284,3 +284,82 @@ def test_human_labels_30_scoped_to_c9c20d() -> None:
     labels, calibrated_run_id = load_human_labels_with_run_id(labels_path)
     assert len(labels) == 30
     assert calibrated_run_id == "20261228-211320-c9c20d"
+
+
+def test_auto_judge_fallback_has_real_model_metadata(monkeypatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "fixture-groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture-gemini")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-openrouter")
+    seen = []
+    case, response = _case_and_response()
+
+    def handler(request):
+        seen.append(request.url.host)
+        if request.url.host == "api.groq.com":
+            return httpx.Response(429)
+        if request.url.host == "generativelanguage.googleapis.com":
+            return httpx.Response(
+                200, json={"candidates": [{"content": {"parts": [{"text": "bad json"}]}}]}
+            )
+        payload = {
+            "correctness": 1.0,
+            "faithfulness": 0.9,
+            "citation_support": 0.9,
+            "pass": True,
+            "reason": "supported",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "served-free-model",
+                "choices": [{"message": {"content": json.dumps(payload)}}],
+            },
+        )
+
+    cfg = JudgeConfig.from_env("auto")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        scores = score_with_judge(case, response, CaseScores(), cfg, client=client)
+    assert seen == ["api.groq.com", "generativelanguage.googleapis.com", "openrouter.ai"]
+    assert scores.judge_provider == "openrouter"
+    assert scores.judge_model == "served-free-model"
+    assert scores.judge_correctness == 1.0
+
+
+def test_unlabeled_model_judge_does_not_fabricate_correctness() -> None:
+    from evalgate.models import EvalCase
+
+    _, response = _case_and_response()
+    cfg = JudgeConfig(
+        provider="groq", model="test", api_key="fixture", api_base="https://api.groq.com/openai/v1"
+    )
+    payload = {
+        "correctness": 1.0,
+        "faithfulness": 0.9,
+        "citation_support": 0.9,
+        "pass": True,
+        "reason": "supported",
+    }
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "model": "actual",
+                    "choices": [{"message": {"content": json.dumps(payload)}}],
+                },
+            )
+        )
+    ) as client:
+        scores = score_with_judge(
+            EvalCase(id="q", question="What is this?"), response, CaseScores(), cfg, client=client
+        )
+    assert scores.judge_correctness is None
+    assert scores.judge_pass is None
+    assert scores.judge_faithfulness == 0.9
+
+
+def test_nonfinite_judge_score_is_not_a_perfect_pass():
+    assert (
+        parse_judge_json('{"correctness":NaN,"faithfulness":Infinity,"citation_support":NaN}')
+        is None
+    )

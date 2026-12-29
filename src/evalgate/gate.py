@@ -205,6 +205,12 @@ def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = 
         "",
         f"{'Metric':<{metric_width}} {'Baseline':<11} {'This run':<10} Gate",
     ]
+    if report.workspace_live_contract:
+        labeled = sum(case.grading_scope == "contract + supplied labels" for case in report.cases)
+        lines.insert(
+            1,
+            f"Live workspace contract: {labeled} labeled; {report.total_cases - labeled} contract-only. Unlabeled factual correctness is not scored.",
+        )
     base_metrics = baseline.metrics if baseline else None
     for gate in report.gate_results:
         base_str = _fmt_metric(gate.metric, gate.baseline, base_metrics)
@@ -213,6 +219,15 @@ def format_ascii_report(report: EvalRunReport, baseline: EvalRunReport | None = 
         lines.append(f"{gate.label:<{metric_width}} {base_str:<11} {cur_str:<10} {gate_label}")
 
     lines.append("")
+    if report.judge_enabled:
+        judged = sum(row.scores.judge_faithfulness is not None for row in report.cases)
+        lines.append(
+            f"Optional model judge: {judged}/{report.total_cases} received a verdict; model(s): {report.judge_model or 'none returned'}."
+        )
+        if judged:
+            lines.append(
+                f"Judge excerpt support: {_fmt_metric('faithfulness', report.metrics.faithfulness)}; labeled correctness: {_fmt_metric('correctness', report.metrics.correctness)}."
+            )
     lines.append(f"Result: {'PASS' if report.passed_gate else 'BLOCKED'}")
     if report.worst_case:
         wc = report.worst_case

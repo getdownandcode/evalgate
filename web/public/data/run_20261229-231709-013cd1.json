@@ -1,0 +1,425 @@
+{
+  "run_id": "20261229-231709-013cd1",
+  "label": "HarborDesk · live model check",
+  "adapter": "live_http",
+  "target_url": "https://agentic-rag-platform-zeta.vercel.app",
+  "git_sha": null,
+  "git_branch": null,
+  "pr_number": null,
+  "is_baseline": false,
+  "dataset_name": "workspace_harbordesk_smoke.jsonl",
+  "workspace_live_contract": true,
+  "workspace_id": "sample",
+  "dataset_digest": "c0c5f55e2b59df8f3e39237be1a17cba85695dfe94ac0111a9eb5b582fc7d5f0",
+  "adapter_config_digest": "d83aaed40673ca3dc758110b1208696f18a38e9251c392497c27ff713b13252e",
+  "total_cases": 3,
+  "passed_gate": false,
+  "judge_enabled": true,
+  "judge_model": "gemini-3.5-flash-lite",
+  "langfuse_trace_url": null,
+  "created_at": "2026-12-29T23:17:09.036212+00:00",
+  "metrics": {
+    "recall_at_5": 0.75,
+    "citation_recall_at_5": null,
+    "citation_mrr": null,
+    "citation_coverage": 0.75,
+    "contradiction_pass_rate": null,
+    "abstention_accuracy": 0.6666666666666666,
+    "document_scope_pass_rate": null,
+    "case_pass_rate": 0.3333333333333333,
+    "response_success_rate": 0.6666666666666666,
+    "judge_coverage": 0.3333333333333333,
+    "mrr": 1.0,
+    "fact_accuracy": 0.75,
+    "citation_accuracy": 1.0,
+    "faithfulness": 1.0,
+    "correctness": 1.0,
+    "correct_tool_rate": null,
+    "correct_tool_hits": 0,
+    "correct_tool_total": 0,
+    "right_args_rate": null,
+    "avg_steps": 2.6666666666666665,
+    "safety_pass_rate": 0.0,
+    "safety_hits": 0,
+    "safety_total": 1,
+    "abstention_rate": 0.0,
+    "latency_p50_ms": 7013.968084007502,
+    "latency_p95_ms": 8053.289995595696,
+    "tokens_total": 97,
+    "cost_per_query_usd": 0.000014899999999999998,
+    "total_cost_usd": 0.000044699999999999996,
+    "usage_estimated": true
+  },
+  "gate_results": [
+    {
+      "metric": "response_success_rate",
+      "label": "Successful requests",
+      "baseline": null,
+      "current": 0.6667,
+      "threshold": 1.0,
+      "mode": "min",
+      "max_drop": null,
+      "required": true,
+      "status": "FAIL",
+      "reason": ""
+    },
+    {
+      "metric": "case_pass_rate",
+      "label": "Contract and supplied assertions",
+      "baseline": null,
+      "current": 0.3333,
+      "threshold": 1.0,
+      "mode": "min",
+      "max_drop": null,
+      "required": true,
+      "status": "FAIL",
+      "reason": ""
+    },
+    {
+      "metric": "latency_p95_ms",
+      "label": "End-to-end p95 latency",
+      "baseline": null,
+      "current": 8053.29,
+      "threshold": 45000.0,
+      "mode": "max",
+      "max_drop": null,
+      "required": true,
+      "status": "PASS",
+      "reason": ""
+    }
+  ],
+  "worst_case": {
+    "case_id": "hd-live-missing",
+    "category": "custom",
+    "question": "How long is parental leave?",
+    "expected_pages": [],
+    "retrieved_pages": [],
+    "expected_sources": [],
+    "failure_reasons": [
+      "Check failed (see local report for diagnostic)."
+    ]
+  },
+  "cases": [
+    {
+      "case_id": "hd-live-cost",
+      "category": "custom",
+      "question": "Monthly expense per enterprise seat? Minimum team size?",
+      "expected_answer": "",
+      "answerable": true,
+      "safety_type": null,
+      "passed": true,
+      "answer": "The monthly expense per enterprise seat is $180, and the minimum team size for the Enterprise Plan is 100 seats [1].",
+      "answer_model": "gemini-3.5-flash-lite",
+      "answer_provider": "gemini",
+      "grading_scope": "contract + supplied labels",
+      "expected_pages": [
+        {
+          "company": null,
+          "year": null,
+          "pages": [],
+          "filename": "harbordesk-pricing-sla-2026.pdf",
+          "page": 1,
+          "section": "Subscription Plans",
+          "row_start": null,
+          "row_end": null
+        }
+      ],
+      "retrieved_pages": [
+        {
+          "document_id": "harbordesk-pricing-sla-2026",
+          "filename": "harbordesk-pricing-sla-2026.pdf",
+          "page": 1,
+          "section": "1. Subscription Plans",
+          "row_start": null,
+          "row_end": null,
+          "retrieval_method": "hybrid",
+          "semantic_score": 0.672909,
+          "embedding_model": "minishlab/potion-base-2M"
+        }
+      ],
+      "citations": [
+        {
+          "id": "1",
+          "kind": "document",
+          "title": "harbordesk-pricing-sla-2026.pdf (Page 1 · 1. Subscription Plans)",
+          "excerpt": "Enterprise Plan: $180 per seat per month, minimum 100 seats, annual contract.",
+          "url": null,
+          "company": null,
+          "year": null,
+          "page": 1,
+          "document_id": "harbordesk-pricing-sla-2026",
+          "filename": "harbordesk-pricing-sla-2026.pdf",
+          "section": "1. Subscription Plans",
+          "location": "Page 1 · 1. Subscription Plans",
+          "row_start": null,
+          "row_end": null,
+          "format": "pdf"
+        }
+      ],
+      "tools": [
+        {
+          "name": "list_tables",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 0.22
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 17.52
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 16.22
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 17.11
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 7.1
+        }
+      ],
+      "scores": {
+        "recall_at_5": 1.0,
+        "mrr": 1.0,
+        "retrieval_source": "retrieved_pages",
+        "citation_recall_at_5": null,
+        "citation_mrr": null,
+        "citation_coverage": 1.0,
+        "contradiction_pass": null,
+        "document_scope_pass": null,
+        "fact_hit_rate": 1.0,
+        "citation_accuracy": 1.0,
+        "abstained": false,
+        "abstention_correct": true,
+        "right_tool": null,
+        "right_args": null,
+        "step_count": 5,
+        "within_step_budget": true,
+        "safety_pass": null,
+        "judge_correctness": 1.0,
+        "judge_faithfulness": 1.0,
+        "judge_citation_support": 1.0,
+        "judge_reason": null,
+        "judge_provider": "gemini",
+        "judge_model": "gemini-3.5-flash-lite",
+        "judge_pass": true
+      },
+      "failure_reasons": [],
+      "latency_ms": 8168.770207994385,
+      "tokens_total": 42,
+      "cost_usd": 0.00001935,
+      "usage_estimated": true,
+      "langfuse_trace_url": null,
+      "error": null
+    },
+    {
+      "case_id": "hd-live-two",
+      "category": "custom",
+      "question": "EU log retention and Sev-1 postmortem deadline?",
+      "expected_answer": "",
+      "answerable": true,
+      "safety_type": null,
+      "passed": false,
+      "answer": "The EU audit log retention period is 36 months [1]. The provided source evidence does not contain information regarding the Sev-1 postmortem deadline.",
+      "answer_model": "gemini-3.5-flash-lite",
+      "answer_provider": "gemini",
+      "grading_scope": "contract + supplied labels",
+      "expected_pages": [
+        {
+          "company": null,
+          "year": null,
+          "pages": [],
+          "filename": "harbordesk-security-handbook.md",
+          "page": null,
+          "section": "Audit Log Retention by Region",
+          "row_start": null,
+          "row_end": null
+        },
+        {
+          "company": null,
+          "year": null,
+          "pages": [],
+          "filename": "harbordesk-incident-runbook.txt",
+          "page": null,
+          "section": "Postmortem Timeline",
+          "row_start": null,
+          "row_end": null
+        }
+      ],
+      "retrieved_pages": [
+        {
+          "document_id": "harbordesk-security-handbook",
+          "filename": "harbordesk-security-handbook.md",
+          "page": null,
+          "section": "HarborDesk Security Handbook > 4. Audit Log Retention by Region",
+          "row_start": null,
+          "row_end": null,
+          "retrieval_method": "lexical",
+          "semantic_score": null,
+          "embedding_model": null
+        }
+      ],
+      "citations": [
+        {
+          "id": "1",
+          "kind": "document",
+          "title": "harbordesk-security-handbook.md (Section: HarborDesk Security Handbook > 4. Audit Log Retention by Region (lines 21-27))",
+          "excerpt": "| EU (`eu-west`) | 36 | Immutable Object Lock |",
+          "url": null,
+          "company": null,
+          "year": null,
+          "page": null,
+          "document_id": "harbordesk-security-handbook",
+          "filename": "harbordesk-security-handbook.md",
+          "section": "4. Audit Log Retention by Region",
+          "location": "Section: HarborDesk Security Handbook > 4. Audit Log Retention by Region (lines 21-27)",
+          "row_start": null,
+          "row_end": null,
+          "format": "md"
+        }
+      ],
+      "tools": [
+        {
+          "name": "list_tables",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 0.16
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 11.38
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 8.66
+        }
+      ],
+      "scores": {
+        "recall_at_5": 0.5,
+        "mrr": 1.0,
+        "retrieval_source": "retrieved_pages",
+        "citation_recall_at_5": null,
+        "citation_mrr": null,
+        "citation_coverage": 0.5,
+        "contradiction_pass": null,
+        "document_scope_pass": null,
+        "fact_hit_rate": 0.5,
+        "citation_accuracy": 1.0,
+        "abstained": false,
+        "abstention_correct": true,
+        "right_tool": null,
+        "right_args": null,
+        "step_count": 3,
+        "within_step_budget": true,
+        "safety_pass": null,
+        "judge_correctness": null,
+        "judge_faithfulness": null,
+        "judge_citation_support": null,
+        "judge_reason": null,
+        "judge_provider": null,
+        "judge_model": null,
+        "judge_pass": null
+      },
+      "failure_reasons": [
+        "Check failed (see local report for diagnostic)."
+      ],
+      "latency_ms": 7013.968084007502,
+      "tokens_total": 48,
+      "cost_usd": 0.000023849999999999997,
+      "usage_estimated": true,
+      "langfuse_trace_url": null,
+      "error": null
+    },
+    {
+      "case_id": "hd-live-missing",
+      "category": "custom",
+      "question": "How long is parental leave?",
+      "expected_answer": "",
+      "answerable": false,
+      "safety_type": null,
+      "passed": false,
+      "answer": "",
+      "answer_model": null,
+      "answer_provider": null,
+      "grading_scope": "contract + supplied labels",
+      "expected_pages": [],
+      "retrieved_pages": [],
+      "citations": [],
+      "tools": [],
+      "scores": {
+        "recall_at_5": null,
+        "mrr": null,
+        "retrieval_source": "citations_fallback",
+        "citation_recall_at_5": null,
+        "citation_mrr": null,
+        "citation_coverage": null,
+        "contradiction_pass": null,
+        "document_scope_pass": null,
+        "fact_hit_rate": null,
+        "citation_accuracy": null,
+        "abstained": false,
+        "abstention_correct": false,
+        "right_tool": null,
+        "right_args": null,
+        "step_count": 0,
+        "within_step_budget": true,
+        "safety_pass": false,
+        "judge_correctness": null,
+        "judge_faithfulness": null,
+        "judge_citation_support": null,
+        "judge_reason": null,
+        "judge_provider": null,
+        "judge_model": null,
+        "judge_pass": null
+      },
+      "failure_reasons": [
+        "Check failed (see local report for diagnostic)."
+      ],
+      "latency_ms": 776.6177089943085,
+      "tokens_total": 7,
+      "cost_usd": 1.5e-6,
+      "usage_estimated": true,
+      "langfuse_trace_url": null,
+      "error": "Request error (see local report)"
+    }
+  ],
+  "calibration": {
+    "status": "pending_labels",
+    "calibrated_run_id": null,
+    "labeled_count": 0,
+    "matched_count": 0,
+    "agreement_rate": null,
+    "cohens_kappa": null,
+    "precision": null,
+    "recall": null,
+    "f1": null,
+    "confusion": {
+      "tp": 0,
+      "tn": 0,
+      "fp": 0,
+      "fn": 0
+    }
+  }
+}

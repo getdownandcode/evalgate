@@ -22,7 +22,16 @@ from evalgate.gate import (
 )
 from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
 from evalgate.metrics_judge import JudgeConfig, score_with_judge
-from evalgate.models import AgentResponse, CaseRunResult, EvalRunReport
+from evalgate.models import AgentResponse, CaseRunResult, EvalCase, EvalRunReport
+from evalgate.public_sample import (
+    PUBLIC_DOCUMENTS,
+    PUBLIC_TARGET,
+    SAMPLE_DATASET,
+    adapter_digest,
+    dataset_digest,
+    stage_public_sample,
+    validate_public_adapter,
+)
 from evalgate.store import (
     export_runs_from_postgres,
     load_report_json,
@@ -31,6 +40,7 @@ from evalgate.store import (
     update_dashboard_index,
 )
 from evalgate.tracing import EvalTracer
+from evalgate.workspace_checks import score_live_contract
 
 DEFAULT_DATASET = Path("datasets/golden_harbordesk_10.jsonl")
 DEFAULT_GATES = Path("configs/harbordesk_gates.yaml")
@@ -69,10 +79,19 @@ def _is_compatible_baseline(
     dataset_path: Path,
     target_url: str,
     case_ids: list[str],
+    *,
+    workspace_live: bool = False,
+    workspace_id: str | None = None,
+    dataset_digest: str | None = None,
 ) -> bool:
     run_is_live = run_adapter == "live_http"
     return (
         run_is_live == (baseline.adapter == "live_http")
+        and workspace_live == baseline.workspace_live_contract
+        and (
+            not workspace_live
+            or (workspace_id == baseline.workspace_id and dataset_digest == baseline.dataset_digest)
+        )
         and baseline.dataset_name == dataset_path.name
         and [case.case_id for case in baseline.cases] == case_ids
         and (not run_is_live or (baseline.target_url or "").rstrip("/") == target_url.rstrip("/"))
@@ -93,9 +112,23 @@ def run_evaluation(
     gate_profile: str = "auto",
     workspace_id: str | None = None,
     is_baseline: bool = False,
+    workspace_live: bool = False,
+    inline_questions: list[str] | None = None,
+    judge_limit: int | None = None,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
-    cases = load_dataset(dataset_path)
+    if judge_limit is not None and judge_limit < 0:
+        raise ValueError("Judge limit must be non-negative.")
+    if inline_questions:
+        if not workspace_live or any(not q.strip() for q in inline_questions):
+            raise ValueError("Inline questions must be non-empty and use --workspace-live.")
+        cases = [
+            EvalCase(id=f"q{index}", question=question.strip())
+            for index, question in enumerate(inline_questions, 1)
+        ]
+    else:
+        cases = load_dataset(dataset_path)
+    suite_digest = dataset_digest(cases) if workspace_live else None
     normalized_adapter = "live_http" if adapter == "http" else adapter
     resolved_profile = (
         ("live" if normalized_adapter == "live_http" else "ci")
@@ -103,10 +136,21 @@ def run_evaluation(
         else gate_profile
     )
     gate_configs, pricing = load_gate_config(gates_path, profile=resolved_profile)
-    judge_cfg = JudgeConfig.from_env(judge_provider)
+    judge_cfg = JudgeConfig.from_env(
+        (judge_provider or "none") if workspace_live else judge_provider
+    )
+    if workspace_live and judge_provider not in (None, "none") and not judge_cfg.enabled:
+        raise ValueError("Requested model judge has no configured provider key.")
     raw_baseline = load_report_json(baseline_path) if baseline_path else None
     if raw_baseline is not None and not _is_compatible_baseline(
-        normalized_adapter, raw_baseline, dataset_path, target_url, [case.id for case in cases]
+        normalized_adapter,
+        raw_baseline,
+        dataset_path,
+        target_url,
+        [case.id for case in cases],
+        workspace_live=workspace_live,
+        workspace_id=workspace_id,
+        dataset_digest=suite_digest,
     ):
         print(
             f"[evalgate] Ignoring incompatible baseline '{raw_baseline.run_id}' "
@@ -118,17 +162,39 @@ def run_evaluation(
         baseline = raw_baseline
     adapter_cfg = load_adapter_config(adapter_config_path) if adapter_config_path else None
 
+    if workspace_live and (adapter != "http" or not adapter_cfg or not adapter_cfg.inventory):
+        raise ValueError(
+            "Live workspace checks require an HTTP workspace adapter with an inventory."
+        )
+    config_digest = None
+    canonical_public = False
     inventory: dict[str, str] = {}
     if adapter == "http":
         if adapter_cfg is not None:
             if workspace_id:
                 adapter_cfg = adapter_cfg.model_copy(update={"workspace_id": workspace_id})
-            inventory = resolve_inventory(target_url, cases, adapter_cfg, timeout=timeout)
+            config_digest = adapter_digest(adapter_cfg)
+            if (
+                workspace_live
+                and target_url.rstrip("/") == PUBLIC_TARGET
+                and adapter_cfg.workspace_id == "sample"
+                and suite_digest == dataset_digest(load_dataset(SAMPLE_DATASET))
+            ):
+                validate_public_adapter(adapter_cfg, target_url)
+                canonical_public = True
+            inventory = resolve_inventory(
+                target_url, cases, adapter_cfg, timeout=timeout, include_all=workspace_live
+            )
+            if canonical_public and inventory != {f: Path(f).stem for f in PUBLIC_DOCUMENTS}:
+                raise ValueError(
+                    "Public sample inventory differs from the bundled fictional corpus."
+                )
         elif any(case.document_scope for case in cases):
             raise ValueError("Document-scoped cases require a workspace adapter.")
 
     results: list[CaseRunResult] = []
     rate_limit_error: str | None = None
+    judge_attempts = 0
     for idx, case in enumerate(cases):
         if adapter == "http":
             if rate_limit_error:
@@ -157,7 +223,37 @@ def run_evaluation(
         else:
             raise ValueError(f"Unknown adapter: {adapter!r}")
 
-        scores, passed, failure_reasons = score_case(case, resp)
+        labeled = bool(
+            case.facts
+            or case.evidence
+            or case.expected_answer
+            or "answerable" in case.model_fields_set
+            or case.require_refusal is not None
+            or case.forbidden_patterns
+            or case.document_scope
+            or case.expects_contradiction
+            or case.expected_tools
+            or case.expected_tool_alternatives
+            or case.expected_args
+            or case.safety_type
+        )
+        scores, passed, failure_reasons = score_case(
+            case,
+            resp,
+            check_answerability=not workspace_live
+            or bool(
+                case.facts
+                or case.evidence
+                or case.expected_answer
+                or "answerable" in case.model_fields_set
+                or case.require_refusal is not None
+            ),
+        )
+        if workspace_live:
+            failure_reasons.extend(
+                score_live_contract(case, resp, inventory, abstained=scores.abstained)
+            )
+            passed = not failure_reasons
         if (
             adapter == "http"
             and adapter_cfg is not None
@@ -169,7 +265,13 @@ def run_evaluation(
         ):
             passed = False
             failure_reasons.append("Target omitted ranked retrieval metadata.")
-        if judge_cfg.enabled and not resp.error and resp.answer.strip():
+        if (
+            judge_cfg.enabled
+            and not resp.error
+            and resp.answer.strip()
+            and (judge_limit is None or judge_attempts < judge_limit)
+        ):
+            judge_attempts += 1
             scores = score_with_judge(case, resp, scores, judge_cfg)
         if adapter == "http":
             status_tag = f"ERR ({resp.error})" if resp.error else ("PASS" if passed else "FAIL")
@@ -201,6 +303,10 @@ def run_evaluation(
                 passed=passed,
                 answer=resp.answer,
                 answer_model=resp.answer_model,
+                answer_provider=resp.answer_provider,
+                grading_scope=("contract + supplied labels" if labeled else "contract only")
+                if workspace_live
+                else None,
                 expected_pages=case.evidence,
                 retrieved_pages=retrieved_pages,
                 citations=resp.citations,
@@ -247,10 +353,17 @@ def run_evaluation(
         pr_number=pr_number,
         is_baseline=is_baseline,
         dataset_name=dataset_path.name,
+        workspace_live_contract=workspace_live,
+        workspace_id=workspace_id if workspace_live else None,
+        dataset_digest=suite_digest,
+        adapter_config_digest=config_digest,
         total_cases=len(results),
         passed_gate=passed_gate,
         judge_enabled=judge_cfg.enabled,
-        judge_model=judge_cfg.model if judge_cfg.enabled else None,
+        judge_model=", ".join(
+            sorted({row.scores.judge_model for row in results if row.scores.judge_model})
+        )
+        or None,
         created_at=datetime.now(timezone.utc).isoformat(),
         metrics=metrics,
         gate_results=gate_results,
@@ -259,6 +372,9 @@ def run_evaluation(
         calibration=calibration,
     )
 
+    if workspace_live:
+        # Uploaded corpus contents must not silently enter configured tracking/DB services.
+        return report, baseline
     tracer = EvalTracer()
     trace_url = tracer.record_run(report, results)
     if trace_url:
@@ -276,8 +392,28 @@ def run_evaluation(
 def _cmd_run(args: argparse.Namespace) -> int:
     target_url = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
     baseline_path = Path(args.baseline) if args.baseline else None
-    dataset_path = Path(args.dataset)
+    if args.workspace_live:
+        public = Path("web/public").resolve()
+        if any(
+            p and Path(p).resolve().is_relative_to(public) for p in (args.output, args.comment_out)
+        ):
+            raise ValueError(
+                "Workspace reports are private by default. Stage only the public sample with stage-public-sample."
+            )
+    if args.workspace_live and (not (args.dataset or args.question) or not args.workspace_id):
+        raise ValueError(
+            "--workspace-live needs --workspace-id and either --dataset or --question."
+        )
+    if args.question and (args.dataset or not args.workspace_live):
+        raise ValueError("--question needs --workspace-live and cannot be combined with --dataset.")
+    dataset_path = Path(
+        "inline-questions.jsonl" if args.question else (args.dataset or DEFAULT_DATASET)
+    )
     default_gates, default_labels, default_config = _dataset_defaults(dataset_path)
+    if args.workspace_live:
+        default_gates = Path("configs/workspace_live_gates.yaml")
+        default_labels = dataset_path.with_suffix(".labels.jsonl")
+        default_config = DEFAULT_ADAPTER_CONFIG
     adapter_cfg_path = (
         Path(args.adapter_config)
         if args.adapter_config
@@ -294,6 +430,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
         labels_path=Path(args.labels) if args.labels else default_labels,
         adapter_config_path=adapter_cfg_path,
         workspace_id=args.workspace_id or os.getenv("EVAL_WORKSPACE_ID"),
+        workspace_live=args.workspace_live,
+        inline_questions=args.question,
+        judge_limit=args.judge_limit,
         gate_profile=args.gate_profile,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
@@ -403,6 +542,15 @@ def _cmd_export_postgres(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stage_public(args: argparse.Namespace) -> int:
+    report = load_report_json(Path(args.report))
+    if report is None:
+        raise ValueError("Report file does not exist.")
+    path = stage_public_sample(report, Path(args.data_dir))
+    print(f"Staged public sample report: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _load_dotenv()
     parser = argparse.ArgumentParser(prog="evalgate", description="LLM agent eval & PR gate")
@@ -416,7 +564,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to YAML adapter spec (e.g. configs/adapters/openai_chat.yaml)",
     )
     p_run.add_argument("--label", default="eval run")
-    p_run.add_argument("--dataset", default=str(DEFAULT_DATASET))
+    p_run.add_argument("--dataset", default="")
+    p_run.add_argument(
+        "--question",
+        action="append",
+        help="One custom contract-only question; repeat to check several without a dataset.",
+    )
+    p_run.add_argument(
+        "--workspace-live",
+        action="store_true",
+        help="Require per-answer model provenance and workspace citations; supply your own dataset and workspace ID.",
+    )
     p_run.add_argument("--gates", default="")
     p_run.add_argument("--workspace-id", default="")
     p_run.add_argument("--target-url", default="")
@@ -427,13 +585,31 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="Gate threshold profile (auto uses 'live' for http, 'ci' for mock adapters)",
     )
-    p_run.add_argument("--judge-provider", default="none")
+    p_run.add_argument(
+        "--judge-provider",
+        default="none",
+        choices=["none", "auto", "gemini", "groq", "openrouter", "openai_compat"],
+    )
+    p_run.add_argument(
+        "--judge-limit",
+        type=int,
+        default=None,
+        help="Maximum cases sent to optional judge; 1 limits a quick live smoke.",
+    )
     p_run.add_argument("--labels", default="")
     p_run.add_argument("--output", default="")
     p_run.add_argument("--comment-out", default="")
     p_run.add_argument("--is-baseline", action="store_true")
     p_run.add_argument("--timeout", type=float, default=45.0)
     p_run.set_defaults(func=_cmd_run)
+
+    p_stage = sub.add_parser(
+        "stage-public-sample",
+        help="Stage the canonical public sample, never user uploads, for a dashboard build",
+    )
+    p_stage.add_argument("--report", required=True)
+    p_stage.add_argument("--data-dir", default="web/public/data")
+    p_stage.set_defaults(func=_cmd_stage_public)
 
     p_cal = sub.add_parser("calibrate", help="Measure LLM judge agreement against human labels")
     p_cal.add_argument("--report", required=True)

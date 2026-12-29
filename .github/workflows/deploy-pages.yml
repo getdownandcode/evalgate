@@ -4,9 +4,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      sample_eval_run:
+        description: Optional run ID from the canonical public sample eval workflow
+        required: false
+        type: string
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -24,16 +30,18 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Export live runs from PostgreSQL
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: |
-          if [ -n "$DATABASE_URL" ]; then
-            uv sync --extra postgres
-            uv run --no-sync python -m evalgate export-postgres --data-dir web/public/data --limit 10
-          else
-            echo "DATABASE_URL not configured; using committed snapshots."
-          fi
+      # Do not bulk-export a private database into a public dashboard.
+      - name: Download requested public sample result
+        if: github.event_name == 'workflow_dispatch' && inputs.sample_eval_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: evalgate-report
+          run-id: ${{ inputs.sample_eval_run }}
+          github-token: ${{ github.token }}
+          path: sample-report
+      - name: Stage only the canonical public sample
+        if: github.event_name == 'workflow_dispatch' && inputs.sample_eval_run != ''
+        run: uv run --frozen python -m evalgate stage-public-sample --report sample-report/eval-report.json
 
       - uses: actions/setup-node@v4
         with:

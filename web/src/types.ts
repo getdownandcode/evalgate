@@ -46,6 +46,8 @@ export interface CaseScores {
   judge_faithfulness: number | null;
   judge_citation_support: number | null;
   judge_reason: string | null;
+  judge_provider?: string | null;
+  judge_model?: string | null;
   judge_pass: boolean | null;
 }
 
@@ -59,6 +61,8 @@ export interface CaseRunResult {
   passed: boolean;
   answer: string;
   answer_model: string | null;
+  answer_provider?: string | null;
+  grading_scope?: string | null;
   expected_pages: Array<SourceLocation & { pages: number[] }>;
   retrieved_pages: SourceLocation[];
   citations: CitationRecord[];
@@ -145,6 +149,7 @@ export interface EvalRunReport {
   pr_number: number | null;
   is_baseline: boolean;
   dataset_name: string;
+  workspace_live_contract?: boolean;
   total_cases: number;
   passed_gate: boolean;
   judge_enabled: boolean;

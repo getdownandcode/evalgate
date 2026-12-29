@@ -39,6 +39,8 @@ class ResponseMap(BaseModel):
 
     answer: str = "answer"
     answer_model: str | None = "answer_model"
+    answer_provider: str | None = "answer_provider"
+    abstained: str | None = "abstained"
     citations: str | None = "citations"
     tools: str | None = "tools"
     retrieved_pages: str | None = "retrieved_pages"
@@ -159,7 +161,12 @@ def _has_binding(value: Any, name: str) -> bool:
 
 
 def resolve_inventory(
-    base_url: str, cases: list[EvalCase], config: AdapterConfig, *, timeout: float
+    base_url: str,
+    cases: list[EvalCase],
+    config: AdapterConfig,
+    *,
+    timeout: float,
+    include_all: bool = False,
 ) -> dict[str, str]:
     """Resolve ready document names to unambiguous IDs before sending chat requests."""
     scoped = any(case.document_scope for case in cases)
@@ -193,7 +200,7 @@ def resolve_inventory(
     found: dict[str, list[str | None]] = {}
     for entry in entries:
         filename = get_by_path(entry, inventory.filename)
-        if not isinstance(filename, str) or filename not in required:
+        if not isinstance(filename, str) or (not include_all and filename not in required):
             continue
         identifier = get_by_path(entry, inventory.document_id)
         ready = (
@@ -210,6 +217,12 @@ def resolve_inventory(
             invalid.append(filename)
         else:
             verified[filename] = matches[0]
+    if include_all:
+        # Optional files can coexist with duplicates or pending uploads. Only uniquely
+        # identifiable, ready entries may be cited; required ambiguous names still fail.
+        for filename, matches in found.items():
+            if len(matches) == 1 and matches[0]:
+                verified[filename] = matches[0]
     if invalid:
         raise ValueError(
             f"Workspace {workspace_id!r} is missing a unique ready document ID for: "
@@ -234,7 +247,8 @@ def _extract_response(
     raw_model = get_by_path(payload, rmap.answer_model)
     answer_model = str(raw_model) if raw_model else None
 
-    citations = _parse_citations(get_by_path(payload, rmap.citations))
+    raw_citations = get_by_path(payload, rmap.citations)
+    citations = _parse_citations(raw_citations)
     tools = _parse_tools(get_by_path(payload, rmap.tools))
     raw_pages = get_by_path(payload, rmap.retrieved_pages)
     retrieved_pages = (
@@ -242,6 +256,20 @@ def _extract_response(
         if isinstance(raw_pages, list)
         else []
     )
+
+    # Legacy adapters can coerce inputs; keep the strict workspace gate aware of malformed records.
+    protocol_errors: list[str] = []
+    if not isinstance(raw_answer, str):
+        protocol_errors.append("Answer must be a string.")
+    if not isinstance(raw_model, str):
+        protocol_errors.append("Answer model must be a string.")
+    if not isinstance(raw_citations, list) or len(citations) != len(raw_citations):
+        protocol_errors.append("Citations must be a list of valid citation records.")
+    if isinstance(raw_pages, list) and len(raw_pages) != len(retrieved_pages):
+        protocol_errors.append("Ranked retrieval contains an invalid record.")
+    abstained = get_by_path(payload, rmap.abstained)
+    if abstained is not None and not isinstance(abstained, bool):
+        protocol_errors.append("Explicit abstention flag must be boolean.")
 
     tokens_in = _to_int(get_by_path(payload, rmap.tokens_input))
     tokens_out = _to_int(get_by_path(payload, rmap.tokens_output))
@@ -261,6 +289,9 @@ def _extract_response(
         case,
         answer=answer,
         answer_model=answer_model,
+        answer_provider=get_by_path(payload, rmap.answer_provider),
+        declared_abstention=abstained,
+        protocol_errors=protocol_errors,
         citations=citations,
         tools=tools,
         retrieved_pages=retrieved_pages,

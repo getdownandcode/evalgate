@@ -24,7 +24,10 @@ on:
         type: choice
         options:
           - none
+          - auto
+          - groq
           - gemini
+          - openrouter
       label:
         description: Run label shown in the gate summary
         required: false
@@ -69,6 +72,8 @@ jobs:
           EVAL_JUDGE_PROVIDER: ${{ github.event.inputs.judge_provider || 'none' }}
           EVAL_JUDGE_MODEL: ${{ vars.EVAL_JUDGE_MODEL || 'gemini-2.5-flash' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           EVAL_JUDGE_API_BASE: ${{ vars.EVAL_JUDGE_API_BASE || '' }}
           EVAL_JUDGE_API_KEY: ${{ secrets.EVAL_JUDGE_API_KEY }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -115,7 +120,13 @@ jobs:
               echo "exit_code=2" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            EXTRA_ARGS+=(--judge-provider "$EVAL_JUDGE_PROVIDER" --gate-profile live)
+            if [ "${EVAL_TARGET_URL%/}" != "https://agentic-rag-platform-zeta.vercel.app" ]; then
+              echo "Public CI accepts only the official sample endpoint; run private evaluations locally." >&2
+              echo "exit_code=2" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl)
+            EXTRA_ARGS+=(--judge-provider "$EVAL_JUDGE_PROVIDER" --judge-limit 1 --gate-profile live)
             if [ -f web/public/data/live_baseline.json ]; then
               EXTRA_ARGS+=(--baseline web/public/data/live_baseline.json)
             fi
@@ -186,6 +197,7 @@ jobs:
               repo: context.repo.repo,
               workflow_id: 'deploy-pages.yml',
               ref: 'main',
+              inputs: { sample_eval_run: String(context.runId) },
             });
 
       - name: Enforce quality gate verdict

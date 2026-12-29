@@ -70,6 +70,11 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                 {formatCategoryLabel(item.category)}
               </span>
               <StatusBadge status={item.passed ? "PASS" : "FAIL"} />
+              {item.grading_scope && (
+                <span className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
+                  {item.grading_scope === "contract only" ? "Contract only · correctness not scored" : "Contract + supplied labels"}
+                </span>
+              )}
               {item.langfuse_trace_url && (
                 <a
                   href={item.langfuse_trace_url}
@@ -149,7 +154,7 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
               )}
               {item.answer_model && (
                 <p className="mt-2 font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  Model: {item.answer_model}
+                  Model: {item.answer_provider ? item.answer_provider + " / " : ""}{item.answer_model}
                 </p>
               )}
             </div>
@@ -185,7 +190,7 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
             </div>
           </div>
 
-          {item.scores.judge_reason && (
+          {(item.scores.judge_reason || item.scores.judge_model) && (
             <div className="surface-inset p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--color-text-muted)" }}>
@@ -196,7 +201,8 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                 </span>
               </div>
               <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
-                {item.scores.judge_reason}
+                {item.scores.judge_provider && <span>{item.scores.judge_provider} / {item.scores.judge_model}</span>}
+                {item.scores.judge_reason && <span> {item.scores.judge_reason}</span>}
               </p>
             </div>
           )}

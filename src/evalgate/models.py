@@ -34,7 +34,7 @@ class EvidenceSpec(_EvalModel):
 
 class EvalCase(_EvalModel):
     id: str
-    category: str
+    category: str = "custom"
     question: str
     company: str | None = None
     year: int | None = None
@@ -47,6 +47,7 @@ class EvalCase(_EvalModel):
     document_scope: list[str] = Field(default_factory=list)
     expects_contradiction: bool = False
     retrieval_applicable: bool = True
+    require_semantic: bool = False
     expected_tools: list[str] = Field(default_factory=list)
     expected_tool_alternatives: list[list[str]] = Field(default_factory=list)
     expected_args: dict[str, Any] = Field(default_factory=dict)
@@ -85,10 +86,13 @@ class ToolCallRecord(_EvalModel):
 class AgentResponse(_EvalModel):
     answer: str
     answer_model: str | None = None
+    answer_provider: str | None = None
     citations: list[CitationRecord] = Field(default_factory=list)
     tools: list[ToolCallRecord] = Field(default_factory=list)
     retrieved_pages: list[dict[str, Any]] = Field(default_factory=list)
+    protocol_errors: list[str] = Field(default_factory=list)
     retrieval_observed: bool = False
+    declared_abstention: bool | None = None
     latency_ms: float = 0.0
     tokens_input: int = 0
     tokens_output: int = 0
@@ -119,6 +123,8 @@ class CaseScores(_EvalModel):
     judge_faithfulness: float | None = None
     judge_citation_support: float | None = None
     judge_reason: str | None = None
+    judge_provider: str | None = None
+    judge_model: str | None = None
     judge_pass: bool | None = None
 
 
@@ -132,6 +138,8 @@ class CaseRunResult(_EvalModel):
     passed: bool = True
     answer: str = ""
     answer_model: str | None = None
+    answer_provider: str | None = None
+    grading_scope: str | None = None
     expected_pages: list[EvidenceSpec] = Field(default_factory=list)
     retrieved_pages: list[dict[str, Any]] = Field(default_factory=list)
     citations: list[CitationRecord] = Field(default_factory=list)
@@ -235,6 +243,10 @@ class EvalRunReport(_EvalModel):
     pr_number: int | None = None
     is_baseline: bool = False
     dataset_name: str = "golden_30.jsonl"
+    workspace_live_contract: bool = False
+    workspace_id: str | None = None
+    dataset_digest: str | None = None
+    adapter_config_digest: str | None = None
     total_cases: int = 0
     passed_gate: bool = True
     judge_enabled: bool = False

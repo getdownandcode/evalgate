@@ -23,6 +23,7 @@ interface GateViewProps {
 
 export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
   const m = current.metrics;
+  const labeledCases = current.cases.filter((item) => item.grading_scope === "contract + supplied labels").length;
   const b = baseline?.metrics ?? null;
   const worstCaseObj = current.worst_case
     ? current.cases.find((c) => c.case_id === current.worst_case?.case_id) ?? null
@@ -81,8 +82,15 @@ export function GateView({ current, baseline, onInspectCase }: GateViewProps) {
               {current.passed_gate
                 ? baseline
                   ? "All required gates met both minimum thresholds and regression limits against the compatible baseline."
-                  : "All required quality gates met live thresholds."
+                  : "All required checks passed for this question set."
                 : "One or more required quality gates failed. See the Gate column below for the exact failing rule."}
+            </p>
+            <p className="mt-2 text-xs" style={{ color: "var(--color-text-muted)" }}>
+              {current.workspace_live_contract
+                ? `Live model contract. ${labeledCases} labeled · ${current.total_cases - labeledCases} contract-only. Factual correctness is not scored for unlabeled questions.`
+                : current.adapter === "live_http"
+                  ? "HTTP target run. This profile did not require a live model for each answer."
+                  : "Offline model fixture. These checks do not measure live LLM answer quality."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

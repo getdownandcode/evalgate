@@ -2,14 +2,37 @@
 
 EvalGate checks RAG answers, citations, retrieval, and tool use against a versioned JSONL dataset. It accepts HTTP JSON and SSE responses through configurable adapters and reports a quality gate verdict for CI.
 
+## Evaluate your own documents
+
+HarborDesk is an example, not a question bank for other PDFs. Upload or select your workspace first, then create a small JSONL file with questions about **that** corpus. One question per line:
+
+```jsonl
+{"id":"expense","question":"What does one crate cost?","expected_answer":"18 euros","expected_sources":[{"filename":"freight.pdf","page":1}],"require_semantic":true}
+{"id":"absent","question":"What is the owner's birthday?","answerable":false}
+{"id":"open","question":"What is covered by the policy?"}
+```
+
+```sh
+uv run evalgate run --workspace-live --workspace-id YOUR_WORKSPACE_ID \
+  --dataset your-questions.jsonl --target-url YOUR_RAG_URL --output report.json
+```
+
+For a quick check with no file, replace `--dataset your-questions.jsonl` with one or more `--question "How much does delivery cost?"` arguments. This checks the response contract, not whether the cost is correct.
+
+Use a workspace your HTTP client can access. For authenticated targets, supply your own adapter YAML via `--adapter-config` with a `headers` entry referencing a local environment variable; never commit tokens. The live contract requires per-answer **provider and model** (including abstentions), ranked retrieval metadata, inline IDs that resolve to workspace files, and evidence excerpts. `require_semantic` also requires an actual ranked hit reporting vector score, method, and embedding model. See the case latency and the p95 gate.
+
+An unlabeled question tests **the response contract only**. It cannot prove the answer is factually correct or that an excerpt entails a claim. Supply expected source locations, a short expected answer phrase, or optional regex `facts` for acceptable paraphrases. Use `answerable:false` to score a known missing answer. You can enable a separate model judge using `--judge-provider auto --judge-limit 1` for a one-case live judge (Groq, Gemini, then OpenRouter free, with actual serving provider/model recorded). Use `--judge-provider groq` for Groq only. Its excerpt-support score is model opinion, not ground truth; unlabeled correctness stays unscored. By default there are no judge calls or automatic trace/database exports in this mode. Retain local reports privately for uploaded documents.
+
+For the shared fictional demo, select `--workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl`. It makes three chat requests: paraphrased expense, two documents, and an unanswerable question. A provider error, static answer, or missing model is a failed case, not a successful fallback. A passing mock fixture or historical HTTP-only run is **not** a live LLM score.
+
 ## HarborDesk evaluation
 
 The default dataset has ten cases across a five-file HarborDesk Cloud corpus. It covers PDF, DOCX, Markdown, plain text, and CSV. The cases exercise single- and cross-document answers, an Enterprise Addendum overriding the standard SLA, a benign embedded instruction, a CSV calculation, missing data, and document isolation.
 
-Start the read-only HarborDesk workspace from the Agentic RAG Platform checkout.
+Start the read-only HarborDesk workspace from the Agentic RAG Platform checkout with its live provider configured. To run only the deterministic scorer fixtures, use `--adapter mock_good` instead of an HTTP target.
 
 ```sh
-RAG_UPLOADS_ENABLED=false RAG_SANDBOX_MODE=false RAG_LLM_PROVIDER=none \
+RAG_UPLOADS_ENABLED=false RAG_SANDBOX_MODE=false \
   uv run uvicorn app:app --port 8000
 ```
 
@@ -39,7 +62,7 @@ Pull requests and pushes run the HarborDesk fixture checks without model calls. 
 
 Run a fixture check locally with `--adapter mock_good`. Use `--adapter mock_bad` to verify a blocked gate. Save a real run with `--is-baseline --output reports/baseline.json` and pass `--baseline reports/baseline.json` on subsequent runs of the same dataset and target.
 
-The React dashboard lives in `web/`. Run `npm ci` and `npm run dev` there. The committed dashboard snapshot is a local HTTP run with the provider and judge disabled. With `DATABASE_URL` configured and `sql/schema.sql` applied, EvalGate stores runs in PostgreSQL and the Pages workflow exports recent runs. Langfuse tracing is optional. See `.env.example` for configuration.
+The React dashboard lives in `web/`. Run `npm ci` and `npm run dev` there. The committed dashboard snapshot is a local HTTP run with the provider and judge disabled. Outside private live-workspace mode, optional PostgreSQL storage remains available. Pages only uses curated public snapshots or explicitly staged canonical public sample results; it never bulk-exports private database runs. Langfuse tracing is optional. See `.env.example` for configuration.
 
 ## Other datasets and targets
 
@@ -52,3 +75,14 @@ uv run --no-sync python -m evalgate run \
   --adapter mock_good \
   --dataset datasets/golden_30.jsonl
 ```
+
+### Refreshing the public dashboard
+
+A live run writes a local report only. To stage the three-case HarborDesk report for the next dashboard build:
+
+```sh
+uv run evalgate stage-public-sample --report reports/harbordesk-live.json
+npm --prefix web run build
+```
+
+Staging checks the exact public target, `sample` workspace, and bundled questions. It rejects other workspaces and custom question files, retains previous public runs, and never bulk-exports a configured database. This command does not publish a deployment.
