@@ -3,6 +3,11 @@ on:
   schedule:
     # Avoid the top-of-hour queue; one metadata-only check per hour.
     - cron: '23 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/watch-rag-production.yml
+      - web/public/data/runs.json
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: github.repository == 'getdownandcode/evalgate'
+    if: github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -29,7 +34,8 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           git -C "$tmp" init -q
-          GIT_TERMINAL_PROMPT=0 git -C "$tmp" fetch --depth=1 --filter=tree:0             https://github.com/getdownandcode/agentic-rag-platform.git refs/heads/main
+          GIT_TERMINAL_PROMPT=0 git -C "$tmp" fetch --depth=1 --filter=tree:0 \
+            https://github.com/getdownandcode/agentic-rag-platform.git refs/heads/main
           main="$(git -C "$tmp" rev-parse FETCH_HEAD)"
           if [[ "$main" != "$revision" ]]; then
             echo "Production has not deployed current main; no inference requested."
@@ -37,16 +43,41 @@ jobs:
           fi
           # Bound discovery to new releases; expiring history cannot make an old deployment eligible again.
           committed="$(git -C "$tmp" show -s --format=%ct FETCH_HEAD)"
-          if (( $(date +%s) - committed > 7*24*60*60 )); then
+          age=$(( $(date +%s) - committed ))
+          if (( age > 7*24*60*60 )); then
             echo "Revision is older than the seven-day discovery window; explicit manual run available."
+            exit 0
+          fi
+          # Vercel status is the primary authority. Give a fresh deployment
+          # five minutes to settle before considering this tokenless fallback.
+          if (( age < 5*60 )); then
+            echo "Recent release is still settling; defer to its production status workflow."
+            exit 0
+          fi
+          # A prior live report for the exact revision is already an attempt,
+          # regardless of suite or verdict. Read current main using this repo token.
+          index="$(gh api 'repos/getdownandcode/evalgate/contents/web/public/data/runs.json?ref=main' --jq '.content' | base64 --decode)"
+          jq -e 'type == "array" and all(.[]; type == "object")' <<< "$index" >/dev/null
+          if jq -e --arg rev "$revision" 'any(.[]; .adapter == "live_http" and .workspace_live_contract == true and .target_revision == $rev)' <<< "$index" >/dev/null; then
+            echo "This exact revision already has a public live evaluation; no repeat."
+            exit 0
+          fi
+          # Public read-only metadata: the RAG repo owns any non-skipped
+          # exact status run (even if it is queued, blocked, or has no token).
+          # Fail closed if the cross-repository metadata is unavailable or incomplete.
+          status="$(curl -fsS --max-time 15 "https://api.github.com/repos/getdownandcode/agentic-rag-platform/actions/runs?event=status&head_sha=$revision&per_page=100")"
+          jq -e '(.workflow_runs | type) == "array" and (.total_count | type) == "number" and .total_count == (.workflow_runs | length) and all(.workflow_runs[]; (.path | type) == "string" and (.head_sha | type) == "string" and (.status | type) == "string" and (.event | type) == "string" and (.repository.full_name | type) == "string" and (.head_repository.full_name | type) == "string")' <<< "$status" >/dev/null
+          if jq -e --arg rev "$revision" 'any(.workflow_runs[]; (.path | split("@")[0]) == ".github/workflows/evalgate-production.yml" and .event == "status" and .head_sha == $rev and .repository.full_name == "getdownandcode/agentic-rag-platform" and .head_repository.full_name == "getdownandcode/agentic-rag-platform" and (.status != "completed" or .conclusion != "skipped"))' <<< "$status" >/dev/null; then
+            echo "The exact RAG production status workflow owns this release evaluation; no dispatch."
             exit 0
           fi
           label="RAG $revision · production smoke"
           existing="$(gh api --paginate 'repos/getdownandcode/evalgate/actions/workflows/eval-gate.yml/runs?per_page=100' --jq '.workflow_runs[].display_title')"
-          if grep -Fxq "$label" <<< "$existing"; then
+          if grep -Fq "RAG $revision · production " <<< "$existing"; then
             echo "This revision already has an attempted smoke. No repeated quota usage."
             exit 0
           fi
-          jq -nc --arg label "$label" --arg revision "$revision"             '{ref:"main",inputs:{adapter:"http",suite:"smoke",judge_provider:"none",label:$label,rag_revision:$revision}}' |
+          jq -nc --arg label "$label" --arg revision "$revision" \
+            '{ref:"main",inputs:{adapter:"http",suite:"smoke",judge_provider:"none",label:$label,rag_revision:$revision}}' |
             gh api --method POST repos/getdownandcode/evalgate/actions/workflows/eval-gate.yml/dispatches --input -
           echo "Requested one revision-bound live smoke. The live workflow rechecks production before and after inference."
