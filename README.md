@@ -127,9 +127,9 @@ Live full benchmark (uses 15 chat requests and optionally one judge case; check 
 uv run evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_15.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider auto --judge-limit 1 --output reports/full-live.json
 ```
 
-### Full v2 (30-case) benchmark
+### Full v3 (30-case) benchmark
 
-`datasets/golden_harbordesk_v2_30.jsonl` is the broader versioned suite, with matching `configs/harbordesk_v2_gates.yaml` and `datasets/human_labels_harbordesk_v2_30.jsonl` (unreviewed labels).
+`datasets/golden_harbordesk_v3_30.jsonl` retains the same 30 questions and strict `configs/harbordesk_v2_gates.yaml` as v2. It corrects two proven rubric false negatives and has its own pending human-review queue, `datasets/human_labels_harbordesk_v3_30.jsonl`. V2 reports and dataset are immutable; v3 has a different digest and must not be compared directly.
 
 - **Actual offline RAG**: model inference disabled, tested against an exact RAG checkout. The historical baseline records the blocked result on that revision; subsequent reports record the actual final results after fixes. Do not treat these as 30 live-model passes.
 - **Live workspace**: uses actual model responses, retrieval and citation metadata; provider failures or static fallbacks fail the live contract.
@@ -139,19 +139,20 @@ From EvalGate, use the clean RAG checkout’s Python environment plus PyYAML to 
 
 ```sh
 mkdir -p reports
-uv run --project /path/to/agentic-rag-platform --with pyyaml \
-  python scripts/evaluate_rag_offline.py \
+PYTHONPATH="$PWD/src:/path/to/agentic-rag-platform/src" \
+  /path/to/agentic-rag-platform/.venv/bin/python scripts/evaluate_local_rag.py \
   --rag-root /path/to/agentic-rag-platform \
-  --output reports/full-v2-offline.json
+  --dataset datasets/golden_harbordesk_v3_30.jsonl \
+  --output reports/full-v3-offline.json
 ```
 
 Or explicitly evaluate the public sample with live models (30 chat requests; check quota first):
 
 ```sh
 uv run python -m evalgate run --workspace-live --workspace-id sample \
-  --dataset datasets/golden_harbordesk_v2_30.jsonl \
+  --dataset datasets/golden_harbordesk_v3_30.jsonl \
   --target-url https://agentic-rag-platform-zeta.vercel.app \
-  --judge-provider none --output reports/full-v2-live.json
+  --judge-provider none --output reports/full-v3-live.json
 ```
 
-GitHub's manual workflow offers `smoke`, `full15`, `full30`, and `safety`. HTTP runs default to smoke; normal CI tests the 15-case scorer fixture.
+GitHub's manual workflow offers `smoke`, `full15`, `full30` (v3), `full30v2` (historical rubric), and `safety`. HTTP runs default to smoke; normal CI tests the strict v3 30-case scorer fixture.

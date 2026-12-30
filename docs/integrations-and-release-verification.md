@@ -3,24 +3,25 @@
 ## Evaluation profiles
 
 - `golden_harbordesk_15.jsonl`: original full workspace benchmark.
-- `golden_harbordesk_v2_30.jsonl`: expanded source-grounded public benchmark. Its own gates and human-review queue are separate; never compare it with v1 or Microsoft metrics.
+- `golden_harbordesk_v3_30.jsonl`: current 30-question benchmark, with two rubric-only corrections and identical v2 gate thresholds.
+- `golden_harbordesk_v2_30.jsonl`: immutable preceding 30-question rubric. Its historical results remain unchanged. Never compare different dataset digests as a baseline.
 - Three-case smoke and three-case safety: bounded live checks.
 - Private/custom workspace: explicit local questions/dataset. It does not send evaluation reports to configured external observability services.
 
-For an actual offline RAG v2 run (no answer or judge provider calls), use the RAG checkout's existing Python environment and a clean Git working tree:
+For an actual offline RAG v3 run (no answer or judge provider calls), use the RAG checkout's existing Python environment and a clean Git working tree:
 
 ```sh
 PYTHONPATH="$RAG_ROOT/src:$EVALGATE_ROOT/src" "$RAG_ROOT/.venv/bin/python" \
   scripts/evaluate_local_rag.py --rag-root "$RAG_ROOT" \
-  --dataset datasets/golden_harbordesk_v2_30.jsonl \
+  --dataset datasets/golden_harbordesk_v3_30.jsonl \
   --gates configs/harbordesk_v2_gates.yaml \
-  --labels datasets/human_labels_harbordesk_v2_30.jsonl \
-  --output reports/v2-offline.json
+  --labels datasets/human_labels_harbordesk_v3_30.jsonl \
+  --output reports/v3-offline.json
 ```
 
-This exercises the real local FastAPI sample chat route via its HTTP adapter and records the exact clean RAG Git revision before and after the run. The existing default remains the original 15-case suite. The gate does not waive known v2 failures. Staging a canonical offline report preserves the actual blocked verdict if applicable and **does not replace** the latest live report.
+This exercises the real local FastAPI sample chat route via its HTTP adapter and records the exact clean RAG Git revision before and after the run. The existing default remains the original 15-case suite. The corrected v3 rubric retains all strict v2 gate thresholds. Staging a canonical offline report preserves the actual blocked verdict if applicable and **does not replace** the latest live report.
 
-Live full30 is a deliberate manual choice: select the `full30` suite in the EvalGate Actions workflow, or use the CLI's `--workspace-live` profile with its v2 dataset and matching public target. It uses 30 answer requests; make sure provider quotas allow it. The automatic production checks only use smoke and no judge.
+Live full30 is a deliberate manual choice: select the `full30` suite in the EvalGate Actions workflow, or use the CLI's `--workspace-live` profile with its v3 dataset and matching public target. Select `full30v2` to explicitly rerun the historical v2 rubric. It uses 30 answer requests; make sure provider quotas allow it. The automatic production checks only use smoke and no judge.
 
 ## Automatic updates after a RAG release
 

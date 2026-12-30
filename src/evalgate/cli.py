@@ -21,6 +21,7 @@ from evalgate.models import EvalRunReport
 from evalgate.public_sample import (
     FULL_DATASET,
     FULL_V2_DATASET,
+    FULL_V3_DATASET,
     SAFETY_DATASET,
     sanitized_public_report,
     stage_public_sample,
@@ -47,6 +48,12 @@ ARCHIVE_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
 
 
 def _dataset_defaults(dataset: Path) -> tuple[Path, Path, Path]:
+    if dataset.name == FULL_V3_DATASET.name:
+        return (
+            Path("configs/harbordesk_v2_gates.yaml"),
+            Path("datasets/human_labels_harbordesk_v3_30.jsonl"),
+            DEFAULT_ADAPTER_CONFIG,
+        )
     if dataset.name == FULL_V2_DATASET.name:
         return (
             Path("configs/harbordesk_v2_gates.yaml"),
@@ -114,7 +121,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             "configs/workspace_safety_gates.yaml"
             if dataset_path.name == SAFETY_DATASET.name
             else "configs/harbordesk_v2_gates.yaml"
-            if dataset_path.name == FULL_V2_DATASET.name
+            if dataset_path.name in {FULL_V2_DATASET.name, FULL_V3_DATASET.name}
             else "configs/harbordesk_gates.yaml"
             if dataset_path.name == FULL_DATASET.name
             else "configs/workspace_live_gates.yaml"

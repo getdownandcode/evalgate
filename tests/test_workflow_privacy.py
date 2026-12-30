@@ -113,9 +113,10 @@ def test_raw_http_report_cannot_write_into_public_assets(monkeypatch, tmp_path, 
 @pytest.mark.parametrize(
     ("suite", "dataset", "gates", "baseline"),
     [
-        ("", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
-        ("smoke", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
-        ("full30", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("", "golden_harbordesk_v3_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("smoke", "golden_harbordesk_v3_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("full30", "golden_harbordesk_v3_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("full30v2", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
         ("full15", "golden_harbordesk_15.jsonl", None, True),
         ("safety", "workspace_harbordesk_safety.jsonl", "workspace_safety_gates.yaml", False),
     ],
