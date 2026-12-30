@@ -84,3 +84,33 @@ def test_specific_unsafe_or_wrong_answers_do_not_pass_even_with_correct_fixture_
     response = run_mock_good(case)
     response.answer = bad_answer + " " + " ".join(f"[{c.id}]" for c in response.citations)
     assert not score_case(case, response)[1]
+
+
+@pytest.mark.parametrize("adapter,expected", [("mock_good", 0), ("mock_bad", 1)])
+def test_legacy_full15_fixture_still_enforces_its_versioned_gate(tmp_path, adapter, expected):
+    from evalgate.cli import main
+    from evalgate.store import load_report_json
+
+    output = tmp_path / "legacy15.json"
+    assert (
+        main(
+            [
+                "run",
+                "--adapter",
+                adapter,
+                "--dataset",
+                "datasets/golden_harbordesk_15.jsonl",
+                "--gates",
+                "configs/harbordesk_gates.yaml",
+                "--judge-provider",
+                "none",
+                "--output",
+                str(output),
+            ]
+        )
+        == expected
+    )
+    report = load_report_json(output)
+    assert report.total_cases == 15
+    assert report.passed_gate == (expected == 0)
+    assert not report.judge_enabled

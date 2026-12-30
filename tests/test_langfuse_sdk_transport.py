@@ -6,6 +6,7 @@ import gzip
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -32,6 +33,8 @@ def test_replay_summary_is_submitted_and_read_back_with_real_sdk(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     observed = []
     calls = []
+    readbacks = []
+    waits = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -65,11 +68,18 @@ def test_replay_summary_is_submitted_and_read_back_with_real_sdk(monkeypatch):
             if "observations" in parsed.path:
                 filters = parse_qs(parsed.query)
                 expected = (filters.get("traceId") or filters.get("trace_id") or [None])[0]
+                fields = (filters.get("fields") or ["core,basic"])[0].split(",")
+                readbacks.append((expected, fields))
+                # Real v5 excludes name for fields=core. Also emulate delayed
+                # ingestion: a successful submission is not immediate readback.
+                if len(readbacks) < 3:
+                    self.json_response({"data": [], "meta": {}})
+                    return
                 rows = [
                     {
                         "id": span_id,
                         "traceId": trace_id,
-                        "name": name,
+                        **({"name": name} if "basic" in fields else {}),
                         "startTime": "2026-12-30T00:00:00Z",
                         "projectId": "fixture-project",
                         "type": "SPAN",
@@ -115,6 +125,7 @@ def test_replay_summary_is_submitted_and_read_back_with_real_sdk(monkeypatch):
         )
         assert client.auth_check()
         tracer = EvalTracer(client=client, propagate_fn=langfuse.propagate_attributes)
+        monkeypatch.setattr("evalgate.tracing.time", SimpleNamespace(sleep=waits.append))
         report = EvalRunReport(
             run_id="20261230-000001-a1b2c3",
             label="historical replay",
@@ -128,6 +139,10 @@ def test_replay_summary_is_submitted_and_read_back_with_real_sdk(monkeypatch):
         assert tracer.verified
         assert observed and {name for _, _, name in observed} == {"verify-observability"}
         assert any("observations" in call for call in calls)
+        assert len(readbacks) == 3
+        assert all("basic" in fields and "core" in fields for _, fields in readbacks)
+        assert all(trace_id == observed[0][1] for trace_id, _ in readbacks)
+        assert waits == [1, 2]
     finally:
         if client is not None:
             client.shutdown()

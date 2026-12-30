@@ -309,24 +309,46 @@ class EvalTracer:
 
     def _confirm_summary(self, trace_id: str, name: str) -> bool:
         """Query the actual v5 Observations API, bounded for eventual consistency."""
-        for attempt in range(3):
+        # Ingestion is asynchronous. Read only the exact trace/name, once per
+        # bounded attempt; never re-submit generations or duplicate the span.
+        delays = (1, 2, 4, 8)
+        for attempt in range(len(delays) + 1):
             try:
                 found = self._client.api.observations.get_many(
                     trace_id=trace_id,
                     name=name,
                     limit=1,
-                    fields="core",
+                    # v5 'core' excludes observation.name; the name belongs
+                    # to 'basic', which must be requested to verify it.
+                    fields="core,basic",
                     request_options={"timeout_in_seconds": 5, "max_retries": 0},
                 )
-            except Exception:
-                return False
-            if any(
-                getattr(row, "name", None) == name and getattr(row, "trace_id", None) == trace_id
-                for row in found.data
-            ):
-                return True
-            if attempt < 2:
-                time.sleep(1)
+            except Exception as exc:
+                # Do not print service error bodies or credentials. Permanent
+                # client/auth errors must not trigger repeated requests.
+                if isinstance(exc, (AttributeError, TypeError)) or getattr(
+                    exc, "status_code", None
+                ) in {400, 401, 403, 404}:
+                    print(
+                        f"[evalgate] Langfuse readback rejected ({type(exc).__name__}).",
+                        file=sys.stderr,
+                    )
+                    return False
+                if attempt == len(delays):
+                    print(
+                        f"[evalgate] Langfuse readback failed ({type(exc).__name__}).",
+                        file=sys.stderr,
+                    )
+                    return False
+            else:
+                if any(
+                    getattr(row, "name", None) == name
+                    and getattr(row, "trace_id", None) == trace_id
+                    for row in found.data
+                ):
+                    return True
+            if attempt < len(delays):
+                time.sleep(delays[attempt])
         return False
 
     def record_replay(self, report: EvalRunReport) -> str | None:

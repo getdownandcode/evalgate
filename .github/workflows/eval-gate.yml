@@ -19,7 +19,7 @@ on:
           - mock_bad
           - http
       suite:
-        description: Public evaluation suite (live defaults to smoke; offline always supports full)
+        description: Public suite (live defaults to smoke; offline defaults to full30)
         type: choice
         default: smoke
         options:
@@ -141,7 +141,7 @@ jobs:
             if [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ]; then
               ADAPTER="http"
             else
-              ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/harbordesk_gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
+              ADAPTER=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/harbordesk_v2_gates.yaml')); print(c.get('ci_profile',{}).get('adapter','mock_good'))")
             fi
           fi
           if [ -z "$LABEL" ]; then
@@ -150,7 +150,7 @@ jobs:
             elif [ "$GITHUB_EVENT_NAME" = "repository_dispatch" ]; then
               LABEL="${DISPATCH_LABEL:-Target deploy check}"
             else
-              LABEL=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/harbordesk_gates.yaml')); print(c.get('ci_profile',{}).get('label','main check'))")
+              LABEL=$(uv run --no-sync python -c "import yaml; c=yaml.safe_load(open('configs/harbordesk_v2_gates.yaml')); print(c.get('ci_profile',{}).get('label','main check'))")
             fi
           fi
           mkdir -p reports
@@ -194,15 +194,12 @@ jobs:
             export DATABASE_URL= LANGFUSE_PUBLIC_KEY= LANGFUSE_SECRET_KEY=
             export GEMINI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= EVAL_JUDGE_API_KEY=
             EXTRA_ARGS+=(--judge-provider none)
-            case "${INPUT_SUITE:-full15}" in
+            case "${INPUT_SUITE:-full30}" in
               safety) EXTRA_ARGS+=(--dataset datasets/workspace_harbordesk_safety.jsonl --gates configs/workspace_safety_gates.yaml) ;;
-              full30) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v2_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
-              *) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_15.jsonl) ;;
+              full15) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_15.jsonl --baseline web/public/data/full15_baseline.json) ;;
+              *) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v2_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
             esac
             EXTRA_ARGS+=(--gate-profile ci)
-            if [ "${INPUT_SUITE:-full15}" != "safety" ] && [ "${INPUT_SUITE:-full15}" != "full30" ]; then
-              EXTRA_ARGS+=(--baseline web/public/data/full15_baseline.json)
-            fi
           fi
           uv run --no-sync python -m evalgate run \
             --adapter "$ADAPTER" \

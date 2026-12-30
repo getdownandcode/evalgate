@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 from evalgate.metrics_code import load_dataset, score_case, summarize_metrics
 from evalgate.models import CaseRunResult, EvalRunReport
@@ -166,3 +167,26 @@ def test_offline_and_failed_answers_are_not_model_generations() -> None:
     observed = next(kw for _, kind, kw in fake.payloads if kind == "generation")
     assert observed["usage_details"] == {"input": 3, "output": 2}
     assert observed["cost_details"] is None
+
+
+def test_summary_readback_rejects_wrong_name_or_wrong_trace(monkeypatch):
+    requested = "a" * 32
+    rows = [
+        SimpleNamespace(trace_id=requested, name="other"),
+        SimpleNamespace(trace_id="b" * 32, name="evaluate-run"),
+    ]
+    calls = []
+    waits = []
+    monkeypatch.setattr("evalgate.tracing.time", SimpleNamespace(sleep=waits.append))
+
+    def readback(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(data=rows)
+
+    tracer = EvalTracer(
+        client=SimpleNamespace(api=SimpleNamespace(observations=SimpleNamespace(get_many=readback)))
+    )
+    assert not tracer._confirm_summary(requested, "evaluate-run")
+    assert len(calls) == 5 and waits == [1, 2, 4, 8]
+    assert all(call["fields"] == "core,basic" for call in calls)
+    assert all(call["trace_id"] == requested for call in calls)

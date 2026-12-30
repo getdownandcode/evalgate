@@ -2,7 +2,9 @@ name: Verify public observability integrations
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/verify-observability.yml]
+    paths:
+      - .github/workflows/verify-observability.yml
+      - src/evalgate/tracing.py
   workflow_dispatch:
 permissions:
   contents: read

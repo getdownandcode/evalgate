@@ -108,3 +108,42 @@ def test_raw_http_report_cannot_write_into_public_assets(monkeypatch, tmp_path, 
     assert result == 2
     assert "private by default" in capsys.readouterr().err
     assert not (tmp_path / "web").exists()
+
+
+@pytest.mark.parametrize(
+    ("suite", "dataset", "gates", "baseline"),
+    [
+        ("", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("smoke", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("full30", "golden_harbordesk_v2_30.jsonl", "harbordesk_v2_gates.yaml", False),
+        ("full15", "golden_harbordesk_15.jsonl", None, True),
+        ("safety", "workspace_harbordesk_safety.jsonl", "workspace_safety_gates.yaml", False),
+    ],
+)
+def test_offline_workflow_defaults_to_strict_v2_fixture(tmp_path, suite, dataset, gates, baseline):
+    steps = workflow("eval-gate.yml")["jobs"]["quality-gate"]["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "evalgate")
+    command = tmp_path / "uv"
+    args = tmp_path / "args"
+    command.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$MOCK_ARGS"\n')
+    command.chmod(0o755)
+    env = dict(
+        os.environ,
+        PATH=str(tmp_path) + os.pathsep + os.environ["PATH"],
+        MOCK_ARGS=str(args),
+        INPUT_ADAPTER="mock_good",
+        INPUT_LABEL="fixture test",
+        INPUT_SUITE=suite,
+        GITHUB_OUTPUT=str(tmp_path / "output"),
+    )
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    arguments = args.read_text().splitlines()
+    assert arguments[arguments.index("--dataset") + 1] == "datasets/" + dataset
+    if gates:
+        assert arguments[arguments.index("--gates") + 1] == "configs/" + gates
+    assert ("--baseline" in arguments) == baseline
+    assert arguments[arguments.index("--judge-provider") + 1] == "none"
+    assert "--workspace-live" not in arguments

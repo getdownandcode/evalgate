@@ -1,6 +1,6 @@
 # EvalGate Architecture
 
-EvalGate is a lightweight, deployed LLM Agent Evaluation and Observability Framework that tests **Project 1** (`getdownandcode/agentic-rag-platform`, live at `https://agentic-rag-platform-zeta.vercel.app`) on a fixed 30-case golden question set, scores retrieval, answers, tool calls, operations, and safety, persists results, and **automatically blocks Pull Requests** in GitHub Actions when quality drops below baseline.
+EvalGate is a lightweight framework that evaluates and observes LLM agents. Its demo targets [Agentic RAG Platform](https://agentic-rag-platform-zeta.vercel.app), but configurable adapters and datasets support other agents and document collections. The public HarborDesk benchmark has a historic 15-case suite and a stricter versioned 30-case suite. EvalGate scores retrieval, answers, tool calls, safety and operational metrics, then fails the GitHub quality check if the configured gates do not pass.
 
 ## End-to-End Flow
 
@@ -8,7 +8,7 @@ EvalGate is a lightweight, deployed LLM Agent Evaluation and Observability Frame
 flowchart LR
     PR["Pull Request / Dispatch"] --> GHA["GitHub Actions: eval-gate.yml"]
     GHA --> RUN["EvalGate Runner (Python + Pydantic)"]
-    RUN -->|POST /api/chat SSE| AGENT["Project 1 Agent<br/>(agentic-rag-platform)"]
+    RUN -->|HTTP JSON or SSE| AGENT["Target agent<br/>(e.g. Agentic RAG Platform)"]
     AGENT -->|answer + citations + tool traces| RUN
     RUN --> CODE["Deterministic Scorers<br/>Recall@5, MRR, Citations, Tool, Args, Safety, p95, Cost"]
     RUN --> JUDGE["LLM Judge (optional)<br/>Gemini / OpenAI-compat"]
@@ -25,23 +25,26 @@ flowchart LR
 | Layer | File(s) | Purpose |
 | --- | --- | --- |
 | Schemas | `src/evalgate/models.py` | Pydantic v2 contracts for cases, traces, scores, gates, reports, calibration |
-| Target Client | `src/evalgate/client.py` | SSE client for Project 1 `POST /api/chat` plus deterministic `mock_good` / `mock_bad` adapters |
+| Runner | `src/evalgate/runner.py` | Load cases and gates; validate target and inventory, evaluate each case, compare baselines, and assemble the report |
+| Target Transport | `src/evalgate/adapters.py`, `src/evalgate/client.py` | Configurable HTTP JSON/SSE adapter and legacy SSE client |
+| Response Accounting | `src/evalgate/response.py` | Normalize response metadata and calculate token/cost estimates only when needed |
+| Mock Fixtures | `src/evalgate/mock_fixtures.py` | Deterministic good/bad examples for testing EvalGate itself, not real model performance |
 | Code Metrics | `src/evalgate/metrics_code.py` | Pure Python scorers: Recall@5, MRR, fact regex hits, citation accuracy, tool/args/steps, p95 latency, estimated tokens/cost, safety |
 | LLM Judge | `src/evalgate/metrics_judge.py` | Structured JSON rubric judge (Gemini or OpenAI-compatible); skips cleanly when no key is set |
 | Calibration | `src/evalgate/calibrate.py` | Compares judge verdicts against human labels (`datasets/human_labels_30.jsonl`) using % agreement, precision, recall, F1, and Cohen's κ |
 | Quality Gate | `src/evalgate/gate.py` | Compares run vs baseline + `configs/gates.yaml` thresholds, formats ASCII + Markdown tables, identifies worst case, exits `1` on `BLOCKED` |
 | Observability | `src/evalgate/tracing.py` | Optional Langfuse Cloud exporter (graceful no-op when unconfigured) |
 | Persistence | `src/evalgate/store.py`, `sql/schema.sql` | PostgreSQL persistence via `psycopg` when `DATABASE_URL` is set, plus JSON snapshot export for the static dashboard |
-| CLI | `src/evalgate/cli.py`, `src/evalgate/__main__.py` | `run`, `gate`, `calibrate`, `demo-regression` commands |
+| CLI | `src/evalgate/cli.py`, `src/evalgate/__main__.py` | Parse arguments, invoke the runner, export reports or review templates, and return exit codes |
 | Red-Teaming | `promptfoo/` | `promptfooconfig.yaml` + custom provider targeting `POST /api/chat` |
 | Primary UI | `web/` | Dark-themed Vite + React + TypeScript dashboard inspired by `interfaces.dev`, deployed to GitHub Pages (plus `vercel.json` and `streamlit_app.py`) |
 | CI/CD | `.github/workflows/` | `eval-gate.yml` (PR quality gate + PR comment) and `deploy-pages.yml` (live dashboard deployment) |
 
 ## Transparency & Honest Metrics
 
-- When Project 1's SSE response omits raw retrieved chunk IDs, `recall@5` and `mrr` are computed over unique cited `(year, page)` entries and flagged transparently as `retrieval_source: "citations_fallback"`.
+- Actual ranked retrieval and citation-proxy metrics are distinguished. A citation alone cannot establish retrieval recall; the live workspace contract requires independently observed ranked evidence.
 - When Project 1's SSE response omits raw token counts, tokens and cost are estimated from input/output text length (~4 chars/token) using configurable per-million-token pricing and flagged `usage_estimated: true`.
-- Judge calibration reports real agreement against human labels only. Unlabeled datasets explicitly report `"pending_labels"` rather than fabricated agreement scores.
+- Calibration requires run-bound review labels. Pending and historical rubric-assisted reviews are disclosed, not presented as independent human ground truth.
 - Baseline vs regression runs in the dashboard are clearly tagged by adapter (`live_http`, `mock_good`, `mock_bad`).
 
 ## Deployment Targets
