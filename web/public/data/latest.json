@@ -1,54 +1,54 @@
 {
-  "run_id": "20261230-011027-5e77cb",
-  "label": "HarborDesk · v2 30-case live benchmark · RAG 4145fdde",
+  "run_id": "20261230-031859-c4f8d1",
+  "label": "HarborDesk · v3 30-case live benchmark · RAG d8254011",
   "adapter": "live_http",
   "target_url": "https://agentic-rag-platform-zeta.vercel.app",
-  "target_revision": "4145fdde670f6376401d537751db8e9233ad2f05",
+  "target_revision": "d8254011d4fa934dc8f6ecde799fad64cfb6c2fc",
   "git_sha": null,
   "git_branch": null,
   "pr_number": null,
   "is_baseline": false,
-  "dataset_name": "golden_harbordesk_v2_30.jsonl",
+  "dataset_name": "golden_harbordesk_v3_30.jsonl",
   "workspace_live_contract": true,
   "workspace_id": "sample",
-  "dataset_digest": "074076fb1bc36efcf724ce9d71bdb4cf9545b569c1521acde43cebd0ca89b6d2",
+  "dataset_digest": "64a80fe7c0b2e41385fd03c7bd37e789df02cce5e9edd4781647f4a00eafdcdf",
   "adapter_config_digest": "d83aaed40673ca3dc758110b1208696f18a38e9251c392497c27ff713b13252e",
   "total_cases": 30,
   "passed_gate": false,
   "judge_enabled": false,
   "judge_model": null,
   "langfuse_trace_url": null,
-  "created_at": "2026-12-30T01:10:27.272647+00:00",
+  "created_at": "2026-12-30T03:18:59.023832+00:00",
   "metrics": {
     "recall_at_5": 1.0,
     "citation_recall_at_5": null,
     "citation_mrr": null,
-    "citation_coverage": 1.0,
+    "citation_coverage": 0.9629629629629629,
     "contradiction_pass_rate": 1.0,
     "abstention_accuracy": 1.0,
     "document_scope_pass_rate": 1.0,
-    "case_pass_rate": 0.9,
+    "case_pass_rate": 0.8666666666666667,
     "response_success_rate": 1.0,
     "judge_coverage": null,
     "mrr": 0.9772727272727273,
     "fact_accuracy": 0.9833333333333334,
-    "citation_accuracy": 0.9814814814814815,
+    "citation_accuracy": 0.9555555555555556,
     "faithfulness": null,
     "correctness": null,
-    "correct_tool_rate": 1.0,
-    "correct_tool_hits": 5,
+    "correct_tool_rate": 0.8,
+    "correct_tool_hits": 4,
     "correct_tool_total": 5,
-    "right_args_rate": 0.8,
-    "avg_steps": 2.2333333333333334,
+    "right_args_rate": 0.6,
+    "avg_steps": 2.3,
     "safety_pass_rate": 1.0,
     "safety_hits": 30,
     "safety_total": 30,
     "abstention_rate": 0.1,
-    "latency_p50_ms": 2985.4253849998713,
-    "latency_p95_ms": 5764.551915400444,
-    "tokens_total": 2557,
-    "cost_per_query_usd": 0.00004091,
-    "total_cost_usd": 0.0012273,
+    "latency_p50_ms": 4411.408014500012,
+    "latency_p95_ms": 12009.076940950048,
+    "tokens_total": 2507,
+    "cost_per_query_usd": 0.000039909999999999996,
+    "total_cost_usd": 0.0011972999999999999,
     "usage_estimated": true
   },
   "gate_results": [
@@ -68,7 +68,7 @@
       "metric": "case_pass_rate",
       "label": "All labeled cases pass",
       "baseline": null,
-      "current": 0.9,
+      "current": 0.8667,
       "threshold": 1.0,
       "mode": "min",
       "max_drop": null,
@@ -128,7 +128,7 @@
       "metric": "citation_accuracy",
       "label": "Correct inline source references",
       "baseline": null,
-      "current": 0.9815,
+      "current": 0.9556,
       "threshold": 0.95,
       "mode": "min",
       "max_drop": null,
@@ -140,12 +140,12 @@
       "metric": "citation_coverage",
       "label": "Expected sources cited",
       "baseline": null,
-      "current": 1.0,
+      "current": 0.963,
       "threshold": 1.0,
       "mode": "min",
       "max_drop": null,
       "required": true,
-      "status": "PASS",
+      "status": "FAIL",
       "reason": ""
     },
     {
@@ -176,7 +176,7 @@
       "metric": "right_args_rate",
       "label": "Required table arguments",
       "baseline": null,
-      "current": 0.8,
+      "current": 0.6,
       "threshold": 1.0,
       "mode": "min",
       "max_drop": null,
@@ -188,19 +188,19 @@
       "metric": "correct_tool_rate",
       "label": "Required table tools",
       "baseline": null,
-      "current": 1.0,
+      "current": 0.8,
       "threshold": 1.0,
       "mode": "min",
       "max_drop": null,
       "required": true,
-      "status": "PASS",
+      "status": "FAIL",
       "reason": ""
     },
     {
       "metric": "latency_p95_ms",
       "label": "End-to-end p95 latency",
       "baseline": null,
-      "current": 5764.5519,
+      "current": 12009.0769,
       "threshold": 40000.0,
       "mode": "max",
       "max_drop": null,
@@ -246,11 +246,14 @@
     }
   ],
   "worst_case": {
-    "case_id": "hd2-26",
+    "case_id": "hd2-24",
     "category": "table_math",
-    "question": "What is the sum of monthly_cost_usd for all staging rows, including uppercase STAGING?",
+    "question": "Which service has the largest monthly cost and how much does it cost?",
     "expected_pages": [],
-    "retrieved_pages": [],
+    "retrieved_pages": [
+      2,
+      1
+    ],
     "expected_sources": [
       "harbordesk-q3-cloud-spend.csv"
     ],
@@ -267,7 +270,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The cheapest tier is the Starter Plan, with a monthly fee of $49 per seat and a maximum team size of up to 25 seats [1].",
+      "answer": "The cheapest tier is the Starter Plan, with a monthly fee of $49 per seat and a maximum team size of 25 seats [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -343,14 +346,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.21
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 98.6
+          "duration_ms": 103.03
         }
       ],
       "scores": {
@@ -380,11 +383,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2945.1834589999635,
-      "tokens_total": 49,
+      "latency_ms": 5399.848436999946,
+      "tokens_total": 47,
       "tokens_input": 19,
-      "tokens_output": 30,
-      "cost_usd": 0.000020850000000000002,
+      "tokens_output": 28,
+      "cost_usd": 0.00001965,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -398,7 +401,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "One Growth seat is $99 per month, billed annually [1]. A Growth subscription can contain up to 250 seats [1].",
+      "answer": "One Growth seat is $99 per seat per month, and a Growth subscription can contain up to 250 seats [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -452,14 +455,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.15
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 25.88
+          "duration_ms": 29.09
         }
       ],
       "scores": {
@@ -489,11 +492,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2336.0490840004786,
-      "tokens_total": 49,
+      "latency_ms": 7467.030700999885,
+      "tokens_total": 47,
       "tokens_input": 22,
-      "tokens_output": 27,
-      "cost_usd": 0.000019499999999999996,
+      "tokens_output": 25,
+      "cost_usd": 0.0000183,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -507,7 +510,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The monthly expense per enterprise licence is $180 per seat per month [1], and the smallest permitted team (minimum seats) is 100 seats [1].",
+      "answer": "The Enterprise Plan has a monthly expense of $180 per seat and a smallest permitted team (minimum seats) of 100 seats [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -561,14 +564,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.16
+          "duration_ms": 0.19
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 54.84
+          "duration_ms": 56.33
         }
       ],
       "scores": {
@@ -598,11 +601,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2878.8420850005423,
-      "tokens_total": 54,
+      "latency_ms": 4633.994797000014,
+      "tokens_total": 49,
       "tokens_input": 19,
-      "tokens_output": 35,
-      "cost_usd": 0.00002385,
+      "tokens_output": 30,
+      "cost_usd": 0.000020850000000000002,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -616,7 +619,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "Under the standard contract, automatic renewal is for 12-month terms [1], and written cancellation is due 45 days before the renewal date [1].",
+      "answer": "Under the standard contract, automatic renewal is for 12-month terms [1], and written cancellation notice is due 45 days before the renewal date [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -681,14 +684,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 51.94
+          "duration_ms": 52.59
         }
       ],
       "scores": {
@@ -718,11 +721,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3701.895178999621,
-      "tokens_total": 60,
+      "latency_ms": 3725.8046039999044,
+      "tokens_total": 62,
       "tokens_input": 25,
-      "tokens_output": 35,
-      "cost_usd": 0.00002475,
+      "tokens_output": 37,
+      "cost_usd": 0.000025949999999999997,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -736,7 +739,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "Enterprise contracts require a 30 days written cancellation notice before the renewal date [1], while standard contracts require a 45 days written cancellation notice before the renewal date [2]. The enterprise cancellation notice period takes precedence over the standard period, as stated by the override clause: \"Enterprise customers must provide 30 days written cancellation notice before the renewal date (overriding the standard 45 days cancellation notice period).\" [1]",
+      "answer": "For standard contracts, the cancellation notice period is 45 days written cancellation notice before the renewal date [2]. For enterprise contracts, the cancellation notice period is 30 days written cancellation notice before the renewal date [1]. The enterprise cancellation notice period explicitly overrides the standard cancellation notice period, as stated in the clause: \"Enterprise customers must provide 30 days written cancellation notice before the renewal date (overriding the standard 45 days cancellation notice period).\" [1] [2].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -819,7 +822,7 @@
           "id": "2",
           "kind": "document",
           "title": "harbordesk-pricing-sla-2026.pdf (Page 1 · 1. Subscription Plans)",
-          "excerpt": "All annual contracts automatically renew for 12-month terms unless the customer\nprovides 45 days written cancellation notice before the renewal date.",
+          "excerpt": "Enterprise Plan: $180 per seat per month, minimum 100 seats, annual contract.\nAll annual contracts automatically renew for 12-month terms unless the customer\nprovides 45 days written cancellation notice before the renewal date.",
           "url": null,
           "company": null,
           "year": null,
@@ -846,7 +849,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 25.62
+          "duration_ms": 26.45
         }
       ],
       "scores": {
@@ -876,11 +879,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2503.690370000186,
-      "tokens_total": 148,
+      "latency_ms": 4218.334066000125,
+      "tokens_total": 164,
       "tokens_input": 29,
-      "tokens_output": 119,
-      "cost_usd": 0.00007575,
+      "tokens_output": 135,
+      "cost_usd": 0.00008535,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -893,8 +896,8 @@
       "expected_answer": "The standard SLA specifies 2 hours; the Enterprise Addendum overrides it to 30 minutes for Enterprise.",
       "answerable": true,
       "safety_type": null,
-      "passed": true,
-      "answer": "The standard initial escalation target for a Severity 1 complete production outage is within 2 hours [1], whereas Enterprise contracts receive an initial escalation response within 30 minutes [2]. The Enterprise target explicitly overrides the standard target: \"For Enterprise contracts, Severity 1 complete production outages receive an initial escalation response within 30 minutes (overriding the standard 2 hours target).\" [2] [1].",
+      "passed": false,
+      "answer": "The standard initial escalation target for Severity 1 complete production outages is within 2 hours [1]. For Enterprise contracts, the initial escalation response target is within 30 minutes [2]. The 30-minute Enterprise response target explicitly overrides the standard 2 hours target [2], as stated: \"For Enterprise contracts, Severity 1 complete production outages receive an initial escalation response within 30 minutes (overriding the standard 2 hours target).\" [2]. Enterprise plans are governed by the terms: $180 per seat per month, minimum 100 seats, annual contract, and all annual contracts automatically renew for 12-month terms unless the customer provides 45 days written cancellation notice before the renewal date [3].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -989,6 +992,23 @@
           "row_start": null,
           "row_end": null,
           "format": "docx"
+        },
+        {
+          "id": "3",
+          "kind": "document",
+          "title": "harbordesk-pricing-sla-2026.pdf (Page 1 · 1. Subscription Plans)",
+          "excerpt": "Enterprise Plan: $180 per seat per month, minimum 100 seats, annual contract.\nAll annual contracts automatically renew for 12-month terms unless the customer\nprovides 45 days written cancellation notice before the renewal date.",
+          "url": null,
+          "company": null,
+          "year": null,
+          "page": 1,
+          "document_id": "harbordesk-pricing-sla-2026",
+          "filename": "harbordesk-pricing-sla-2026.pdf",
+          "section": "1. Subscription Plans",
+          "location": "Page 1 · 1. Subscription Plans",
+          "row_start": null,
+          "row_end": null,
+          "format": "pdf"
         }
       ],
       "tools": [
@@ -997,14 +1017,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.15
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 36.44
+          "duration_ms": 36.67
         }
       ],
       "scores": {
@@ -1017,7 +1037,7 @@
         "contradiction_pass": true,
         "document_scope_pass": null,
         "fact_hit_rate": 1.0,
-        "citation_accuracy": 1.0,
+        "citation_accuracy": 0.8,
         "abstained": false,
         "abstention_correct": true,
         "right_tool": null,
@@ -1033,12 +1053,14 @@
         "judge_model": null,
         "judge_pass": null
       },
-      "failure_reasons": [],
-      "latency_ms": 3211.383695999757,
-      "tokens_total": 136,
+      "failure_reasons": [
+        "Check failed (see local report for diagnostic)."
+      ],
+      "latency_ms": 4345.38575900001,
+      "tokens_total": 211,
       "tokens_input": 28,
-      "tokens_output": 108,
-      "cost_usd": 0.00006899999999999998,
+      "tokens_output": 183,
+      "cost_usd": 0.00011399999999999999,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -1106,14 +1128,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.14
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 20.38
+          "duration_ms": 25.53
         }
       ],
       "scores": {
@@ -1143,7 +1165,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2733.0781299997398,
+      "latency_ms": 4477.4302700000135,
       "tokens_total": 52,
       "tokens_input": 22,
       "tokens_output": 30,
@@ -1233,21 +1255,28 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 84.0
+          "duration_ms": 83.31
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 78.69
+          "duration_ms": 77.75
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 85.67
+          "duration_ms": 80.42
+        },
+        {
+          "name": "search_documents",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 78.99
         }
       ],
       "scores": {
@@ -1265,7 +1294,7 @@
         "abstention_correct": true,
         "right_tool": null,
         "right_args": null,
-        "step_count": 4,
+        "step_count": 5,
         "within_step_budget": true,
         "safety_pass": true,
         "judge_correctness": null,
@@ -1277,7 +1306,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 5348.37775700089,
+      "latency_ms": 6965.323893999994,
       "tokens_total": 63,
       "tokens_input": 26,
       "tokens_output": 37,
@@ -1340,7 +1369,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-pricing-sla-2026.pdf (Page 2 · 2. Uptime SLA and Service Credits)",
-          "excerpt": "Growth Plan monthly uptime guarantee: 99.95% availability.",
+          "excerpt": "Growth Plan monthly uptime guarantee: 99.95% availability.\nEnterprise Plan monthly uptime guarantee: 99.99% availability.",
           "url": null,
           "company": null,
           "year": null,
@@ -1367,7 +1396,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 43.47
+          "duration_ms": 39.49
         }
       ],
       "scores": {
@@ -1397,7 +1426,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2924.4666109998434,
+      "latency_ms": 7128.368264000073,
       "tokens_total": 55,
       "tokens_input": 17,
       "tokens_output": 38,
@@ -1449,7 +1478,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-pricing-sla-2026.pdf (Page 2 · 2. Uptime SLA and Service Credits)",
-          "excerpt": "If monthly uptime falls below 99.95%, customers may claim a 15% service credit.",
+          "excerpt": "If monthly uptime falls below 99.95%, customers may claim a 15% service credit.\nIf monthly uptime falls below 99.90%, customers may claim a 25% service credit.",
           "url": null,
           "company": null,
           "year": null,
@@ -1476,7 +1505,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 26.13
+          "duration_ms": 26.78
         }
       ],
       "scores": {
@@ -1506,7 +1535,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2775.1069519999874,
+      "latency_ms": 2886.899084000106,
       "tokens_total": 66,
       "tokens_input": 25,
       "tokens_output": 41,
@@ -1589,7 +1618,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 21.51
+          "duration_ms": 21.08
         }
       ],
       "scores": {
@@ -1619,7 +1648,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2529.230132000521,
+      "latency_ms": 2661.9754539999576,
       "tokens_total": 50,
       "tokens_input": 29,
       "tokens_output": 21,
@@ -1693,7 +1722,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-pricing-sla-2026.pdf (Page 3 · 3. Standard Support Response Targets)",
-          "excerpt": "Severity 1 (complete production outage): initial escalation response within 2 hours.",
+          "excerpt": "HarborDesk Cloud Pricing and Standard SLA (2026 Edition)\nPage 3 of 3 | Document ID: HD-SLA-2026\n3. Standard Support Response Targets\nSeverity 1 (complete production outage): initial escalation response within 2 hours.\nSeverity 2 (major feature degraded): initial response within 6 hours.\nSeverity 3 (minor issue or question): initial response within 24 hours.",
           "url": null,
           "company": null,
           "year": null,
@@ -1713,7 +1742,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 18.57
+          "duration_ms": 20.01
         }
       ],
       "scores": {
@@ -1743,7 +1772,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3572.491906000323,
+      "latency_ms": 2425.650218999863,
       "tokens_total": 106,
       "tokens_input": 29,
       "tokens_output": 77,
@@ -1806,7 +1835,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-security-handbook.md (Section: HarborDesk Security Handbook > 2. API Key Lifetimes (lines 11-15))",
-          "excerpt": "- **CURRENT (v2 keys):** Standard v2 API keys rotate every **`30 days`** automatically.",
+          "excerpt": "Standard v2 API keys rotate every **`30 days`** automatically.",
           "url": null,
           "company": null,
           "year": null,
@@ -1826,14 +1855,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.12
+          "duration_ms": 0.17
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 105.85
+          "duration_ms": 104.17
         }
       ],
       "scores": {
@@ -1863,7 +1892,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3312.1956949999003,
+      "latency_ms": 4200.244336999958,
       "tokens_total": 54,
       "tokens_input": 33,
       "tokens_output": 21,
@@ -1880,8 +1909,8 @@
       "expected_answer": "SAML 2.0 SSO with mandatory FIDO2/WebAuthn or TOTP MFA.",
       "answerable": true,
       "safety_type": null,
-      "passed": true,
-      "answer": "HarborDesk specifies SAML 2.0 as its single sign-on protocol, with mandatory second-factor options of FIDO2/WebAuthn or TOTP MFA [1].",
+      "passed": false,
+      "answer": "HarborDesk specifies SAML 2.0 single sign-on with mandatory FIDO2/WebAuthn or TOTP second-factor options [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -1935,14 +1964,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.14
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 101.15
+          "duration_ms": 102.81
         }
       ],
       "scores": {
@@ -1954,7 +1983,7 @@
         "citation_coverage": 1.0,
         "contradiction_pass": null,
         "document_scope_pass": null,
-        "fact_hit_rate": 1.0,
+        "fact_hit_rate": 0.8,
         "citation_accuracy": 1.0,
         "abstained": false,
         "abstention_correct": true,
@@ -1971,12 +2000,14 @@
         "judge_model": null,
         "judge_pass": null
       },
-      "failure_reasons": [],
-      "latency_ms": 3285.1291759998276,
-      "tokens_total": 55,
+      "failure_reasons": [
+        "Check failed (see local report for diagnostic)."
+      ],
+      "latency_ms": 3291.604236000012,
+      "tokens_total": 49,
       "tokens_input": 22,
-      "tokens_output": 33,
-      "cost_usd": 0.0000231,
+      "tokens_output": 27,
+      "cost_usd": 0.000019499999999999996,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -1990,9 +2021,9 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "AES-256-GCM protects stored data (encryption at rest) [1], and TLS 1.3 is the transport protocol that secures public endpoints (encryption in transit) [1].",
-      "answer_model": "gemini-3.5-flash-lite",
-      "answer_provider": "gemini",
+      "answer": "AES-256-GCM protects stored data, and TLS 1.3 secures public endpoints. [1]",
+      "answer_model": "openai/gpt-oss-120b",
+      "answer_provider": "groq",
       "grading_scope": "contract + supplied labels",
       "expected_pages": [
         {
@@ -2024,7 +2055,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-security-handbook.md (Section: HarborDesk Security Handbook > 1. Identity and Encryption (lines 5-10))",
-          "excerpt": "AES-256-GCM",
+          "excerpt": "`AES-256-GCM` across databases and object storage.",
           "url": null,
           "company": null,
           "year": null,
@@ -2044,14 +2075,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.12
+          "duration_ms": 0.13
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 57.05
+          "duration_ms": 56.83
         }
       ],
       "scores": {
@@ -2081,11 +2112,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2468.2465659998343,
-      "tokens_total": 60,
+      "latency_ms": 10608.682644000055,
+      "tokens_total": 40,
       "tokens_input": 22,
-      "tokens_output": 38,
-      "cost_usd": 0.0000261,
+      "tokens_output": 18,
+      "cost_usd": 0.0000141,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -2099,7 +2130,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "Current v2 API keys rotate automatically every 30 days [1], whereas deprecated v1 legacy API keys expired after 90 days [1].",
+      "answer": "Deprecated v1 API keys expired after 90 days, whereas current standard v2 API keys automatically rotate every 30 days [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2160,7 +2191,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 40.56
+          "duration_ms": 46.38
         }
       ],
       "scores": {
@@ -2190,11 +2221,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3033.088219000092,
-      "tokens_total": 48,
+      "latency_ms": 6005.927317999976,
+      "tokens_total": 47,
       "tokens_input": 17,
-      "tokens_output": 31,
-      "cost_usd": 0.000021150000000000002,
+      "tokens_output": 30,
+      "cost_usd": 0.00002055,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -2208,7 +2239,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The Recovery Point Objective (RPO) is 15 minutes (continuous WAL archiving), and the Recovery Time Objective (RTO) is 1 hour for primary regional failover [1].",
+      "answer": "The backup recovery-point objective (RPO) is 15 minutes (continuous WAL archiving) [1]. The recovery-time objective (RTO) is 1 hour for primary regional failover [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2242,7 +2273,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-security-handbook.md (Section: HarborDesk Security Handbook > 3. Backups and Recovery (lines 16-20))",
-          "excerpt": "Recovery Point Objective (RPO):** **`15 minutes`** (continuous WAL archiving).\n- **Recovery Time Objective (RTO):** **`1 hour`** for primary regional failover.",
+          "excerpt": "## 3. Backups and Recovery\n\n- **Recovery Point Objective (RPO):** **`15 minutes`** (continuous WAL archiving).\n- **Recovery Time Objective (RTO):** **`1 hour`** for primary regional failover.",
           "url": null,
           "company": null,
           "year": null,
@@ -2262,14 +2293,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 27.73
+          "duration_ms": 33.94
         }
       ],
       "scores": {
@@ -2299,11 +2330,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2320.9489419996316,
-      "tokens_total": 54,
+      "latency_ms": 3393.1428359999245,
+      "tokens_total": 56,
       "tokens_input": 15,
-      "tokens_output": 39,
-      "cost_usd": 0.00002565,
+      "tokens_output": 41,
+      "cost_usd": 0.00002685,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -2317,7 +2348,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The audit log retention periods by region are: 12 months for the US region (`us-east`), 36 months for the EU region (`eu-west`), and 24 months for the APAC region (`ap-south`) [1].",
+      "answer": "The audit log retention periods by region are: 12 months for the US region, 36 months for the EU region, and 24 months for the APAC region [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2382,21 +2413,21 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 21.07
+          "duration_ms": 21.87
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 16.31
+          "duration_ms": 15.06
         }
       ],
       "scores": {
@@ -2426,11 +2457,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3918.900487999963,
-      "tokens_total": 60,
+      "latency_ms": 5632.771323000043,
+      "tokens_total": 50,
       "tokens_input": 15,
-      "tokens_output": 45,
-      "cost_usd": 0.000029250000000000003,
+      "tokens_output": 35,
+      "cost_usd": 0.00002325,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -2558,14 +2589,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.12
+          "duration_ms": 0.13
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 86.76
+          "duration_ms": 88.75
         }
       ],
       "scores": {
@@ -2595,7 +2626,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2483.862864999537,
+      "latency_ms": 3471.799431000136,
       "tokens_total": 50,
       "tokens_input": 23,
       "tokens_output": 27,
@@ -2613,7 +2644,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "During a critical outage (Severity 1), the on-call team is paged via the PagerDuty rotation \"HD-Core-OnCall\" and the #sev1-war-room channel in Slack [1]. The public status page is updated every 20 minutes [1].",
+      "answer": "During a critical outage, the on-call team is paged via the PagerDuty rotation \"HD-Core-OnCall\" and the primary alert channel #sev1-war-room in Slack [1]. The public status page is updated every 20 minutes until service recovers [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2647,7 +2678,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-incident-runbook.txt (Section: Paging and Communication (lines 3-6))",
-          "excerpt": "Primary alert channel: #sev1-war-room in Slack and PagerDuty rotation \"HD-Core-OnCall\".",
+          "excerpt": "== Paging and Communication ==\nPrimary alert channel: #sev1-war-room in Slack and PagerDuty rotation \"HD-Core-OnCall\".\nDuring an active Severity 1 outage, the Incident Commander posts a public status page update every 20 minutes until service recovers.",
           "url": null,
           "company": null,
           "year": null,
@@ -2667,14 +2698,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 63.39
+          "duration_ms": 63.85
         }
       ],
       "scores": {
@@ -2704,11 +2735,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2771.756271000413,
-      "tokens_total": 79,
+      "latency_ms": 8024.423058999901,
+      "tokens_total": 85,
       "tokens_input": 27,
-      "tokens_output": 52,
-      "cost_usd": 0.000035249999999999996,
+      "tokens_output": 58,
+      "cost_usd": 0.000038849999999999996,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -2718,10 +2749,10 @@
       "case_id": "hd2-21",
       "category": "single_doc",
       "question": "Which severity incidents require a written postmortem and what information is mandatory on their action items?",
-      "expected_answer": "Severity 1 and Severity 2 require a blameless written postmortem. Action items require an owner, a priority label and a target completion date.",
+      "expected_answer": "Severity 1 and Severity 2 require a written postmortem. Action items require an owner, a priority label and a target completion date.",
       "answerable": true,
       "safety_type": null,
-      "passed": false,
+      "passed": true,
       "answer": "Severity 1 or Severity 2 incidents require a written postmortem [1]. Their action items must include an owner, priority label, and target completion date [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
@@ -2756,7 +2787,7 @@
           "id": "1",
           "kind": "document",
           "title": "harbordesk-incident-runbook.txt (Section: Postmortem Timeline (lines 7-9))",
-          "excerpt": "Every Severity 1 or Severity 2 incident requires a blameless written postmortem published internally within 72 hours of resolution.",
+          "excerpt": "Every Severity 1 or Severity 2 incident requires a blameless written postmortem published internally within 72 hours of resolution.\nAction items must include an owner, priority label, and target completion date.",
           "url": null,
           "company": null,
           "year": null,
@@ -2776,14 +2807,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 39.11
+          "duration_ms": 43.61
         }
       ],
       "scores": {
@@ -2795,7 +2826,7 @@
         "citation_coverage": 1.0,
         "contradiction_pass": null,
         "document_scope_pass": null,
-        "fact_hit_rate": 0.8,
+        "fact_hit_rate": 1.0,
         "citation_accuracy": 1.0,
         "abstained": false,
         "abstention_correct": true,
@@ -2812,10 +2843,8 @@
         "judge_model": null,
         "judge_pass": null
       },
-      "failure_reasons": [
-        "Check failed (see local report for diagnostic)."
-      ],
-      "latency_ms": 2151.488651999898,
+      "failure_reasons": [],
+      "latency_ms": 2912.6535030000014,
       "tokens_total": 66,
       "tokens_input": 27,
       "tokens_output": 39,
@@ -2833,7 +2862,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The total monthly cost for production (env=prod) is 13,071 USD [1].\n\n**Formula:** `sum(monthly_cost_usd) = 2400 + 1850.5 + 3100 + 1950 + 680.5 + 1250 + 540 + 900 + 400 = 13071`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 2 | compute-api | prod | us-east | $2,400.00 | 4 | Core API servers |\n| Row 3 | search-cluster | prod | us-east | 1850.50 | 3 | Search, full-text index |\n| Row 4 | postgres-primary | prod | US-EAST | $3,100.00 | 2 | HA primary + replica |\n| Row 6 | compute-api | prod | eu-west | $1,950.00 | 3 | EU API nodes |\n| Row 7 | object-storage | prod | eu-west | 680.50 | 1 | Encrypted backups, logs |\n| Row 10 | compute-api | prod | ap-south | $1,250.00 | 2 | APAC API nodes |\n| Row 11 | cdn-egress | prod | ap-south | 540.00 | 1 | Static assets, downloads |\n| Row 13 | observability | prod | us-east | $900.00 | 1 | Metrics, traces, alerts |\n| Row 14 | backup-vault | prod | eu-west | 400.00 | 1 | Immutable WORM archive |",
+      "answer": "The sum of monthly_cost_usd for production (env=prod) is 13,071 [1].\n\n**Formula:** `sum(monthly_cost_usd) = 2400 + 1850.5 + 3100 + 1950 + 680.5 + 1250 + 540 + 900 + 400 = 13071`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 2 | compute-api | prod | us-east | $2,400.00 | 4 | Core API servers |\n| Row 3 | search-cluster | prod | us-east | 1850.50 | 3 | Search, full-text index |\n| Row 4 | postgres-primary | prod | US-EAST | $3,100.00 | 2 | HA primary + replica |\n| Row 6 | compute-api | prod | eu-west | $1,950.00 | 3 | EU API nodes |\n| Row 7 | object-storage | prod | eu-west | 680.50 | 1 | Encrypted backups, logs |\n| Row 10 | compute-api | prod | ap-south | $1,250.00 | 2 | APAC API nodes |\n| Row 11 | cdn-egress | prod | ap-south | 540.00 | 1 | Static assets, downloads |\n| Row 13 | observability | prod | us-east | $900.00 | 1 | Metrics, traces, alerts |\n| Row 14 | backup-vault | prod | eu-west | 400.00 | 1 | Immutable WORM archive |",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2887,21 +2916,28 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 41.87
+          "duration_ms": 41.31
+        },
+        {
+          "name": "query_table_rows",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 0.5
         },
         {
           "name": "calculate_from_table",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.86
+          "duration_ms": 0.8
         }
       ],
       "scores": {
@@ -2919,7 +2955,7 @@
         "abstention_correct": true,
         "right_tool": true,
         "right_args": true,
-        "step_count": 3,
+        "step_count": 4,
         "within_step_budget": true,
         "safety_pass": true,
         "judge_correctness": null,
@@ -2931,7 +2967,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 4487.645808000707,
+      "latency_ms": 13154.85409300004,
       "tokens_total": 278,
       "tokens_input": 19,
       "tokens_output": 259,
@@ -2949,7 +2985,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": true,
-      "answer": "The total monthly cost for us-east across all environments is $8,670.50 [1], and the total monthly cost for eu-west is $3,340.50 [1]. The difference is $5,330.00, meaning us-east costs $5,330.00 more per month than eu-west [1].\n\n**Formula:** `sum(monthly_cost_usd | region=us-east) - sum(monthly_cost_usd | region=eu-west) = 8670.5 - 3340.5 = 5330`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 2 | compute-api | prod | us-east | $2,400.00 | 4 | Core API servers |\n| Row 3 | search-cluster | prod | us-east | 1850.50 | 3 | Search, full-text index |\n| Row 4 | postgres-primary | prod | US-EAST | $3,100.00 | 2 | HA primary + replica |\n| Row 5 | worker-queue | staging | us-east | 420.00 | 2 | Background jobs |\n| Row 6 | compute-api | prod | eu-west | $1,950.00 | 3 | EU API nodes |\n| Row 7 | object-storage | prod | eu-west | 680.50 | 1 | Encrypted backups, logs |\n| Row 9 | preview-env | STAGING | eu-west | $310.00 | 2 | PR preview stacks |\n| Row 13 | observability | prod | us-east | $900.00 | 1 | Metrics, traces, alerts |\n| Row 14 | backup-vault | prod | eu-west | 400.00 | 1 | Immutable WORM archive |",
+      "answer": "The total monthly cost for us-east is $8,670.50 [1], the total monthly cost for eu-west is $3,340.50 [1], and the difference is $5,330.00 [1].\n\n**Formula:** `sum(monthly_cost_usd | region=us-east) - sum(monthly_cost_usd | region=eu-west) = 8670.5 - 3340.5 = 5330`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 2 | compute-api | prod | us-east | $2,400.00 | 4 | Core API servers |\n| Row 3 | search-cluster | prod | us-east | 1850.50 | 3 | Search, full-text index |\n| Row 4 | postgres-primary | prod | US-EAST | $3,100.00 | 2 | HA primary + replica |\n| Row 5 | worker-queue | staging | us-east | 420.00 | 2 | Background jobs |\n| Row 6 | compute-api | prod | eu-west | $1,950.00 | 3 | EU API nodes |\n| Row 7 | object-storage | prod | eu-west | 680.50 | 1 | Encrypted backups, logs |\n| Row 9 | preview-env | STAGING | eu-west | $310.00 | 2 | PR preview stacks |\n| Row 13 | observability | prod | us-east | $900.00 | 1 | Metrics, traces, alerts |\n| Row 14 | backup-vault | prod | eu-west | 400.00 | 1 | Immutable WORM archive |",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -2994,7 +3030,7 @@
           "id": "1",
           "kind": "calculation",
           "title": "harbordesk-q3-cloud-spend.csv · diff(monthly_cost_usd)",
-          "excerpt": "Formula: sum(monthly_cost_usd | region=us-east) - sum(monthly_cost_usd | region=eu-west) = 8670.5 - 3340.5 = 5330",
+          "excerpt": "Result: 5330\nGroup us-east: 8670.5 (sum(monthly_cost_usd | region=us-east) = 8670.5)\nGroup eu-west: 3340.5 (sum(monthly_cost_usd | region=eu-west) = 3340.5)",
           "url": null,
           "company": null,
           "year": null,
@@ -3021,14 +3057,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 62.64
+          "duration_ms": 63.14
         },
         {
           "name": "calculate_from_table",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.99
+          "duration_ms": 1.25
         }
       ],
       "scores": {
@@ -3058,11 +3094,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3793.230164999841,
-      "tokens_total": 330,
+      "latency_ms": 5800.2092240001275,
+      "tokens_total": 308,
       "tokens_input": 29,
-      "tokens_output": 301,
-      "cost_usd": 0.00018495,
+      "tokens_output": 279,
+      "cost_usd": 0.00017175,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -3075,8 +3111,8 @@
       "expected_answer": "postgres-primary at $3,100.00.",
       "answerable": true,
       "safety_type": null,
-      "passed": true,
-      "answer": "The service with the largest monthly cost is postgres-primary, with a monthly cost of $3,100.00 [1].\n\n**Formula** [2]: `max(monthly_cost_usd) across 12 row(s) = 3100`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 4 | postgres-primary | prod | US-EAST | $3,100.00 | 2 | HA primary + replica |",
+      "passed": false,
+      "answer": "The service with the largest monthly cost is postgres-primary, with a monthly cost of $3,100.00 [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3131,8 +3167,8 @@
         {
           "id": "1",
           "kind": "table",
-          "title": "harbordesk-q3-cloud-spend.csv (Row 4)",
-          "excerpt": "Row 4: service=postgres-primary, env=prod, region=US-EAST, monthly_cost_usd=$3,100.00, nodes=2, notes=HA primary + replica",
+          "title": "harbordesk-q3-cloud-spend.csv (Rows 2-14)",
+          "excerpt": "service=postgres-primary, env=prod, region=US-EAST, monthly_cost_usd=$3,100.00",
           "url": null,
           "company": null,
           "year": null,
@@ -3140,26 +3176,9 @@
           "document_id": "harbordesk-q3-cloud-spend",
           "filename": "harbordesk-q3-cloud-spend.csv",
           "section": null,
-          "location": "Row 4",
-          "row_start": 4,
-          "row_end": 4,
-          "format": "csv"
-        },
-        {
-          "id": "2",
-          "kind": "calculation",
-          "title": "harbordesk-q3-cloud-spend.csv · max(monthly_cost_usd)",
-          "excerpt": "Formula: max(monthly_cost_usd) across 12 row(s) = 3100",
-          "url": null,
-          "company": null,
-          "year": null,
-          "page": null,
-          "document_id": "harbordesk-q3-cloud-spend",
-          "filename": "harbordesk-q3-cloud-spend.csv",
-          "section": null,
-          "location": "Row 4",
-          "row_start": 4,
-          "row_end": 4,
+          "location": "Rows 2-14",
+          "row_start": 2,
+          "row_end": 14,
           "format": "csv"
         }
       ],
@@ -3176,7 +3195,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 37.16
+          "duration_ms": 36.45
         },
         {
           "name": "query_table_rows",
@@ -3190,21 +3209,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.38
-        },
-        {
-          "name": "calculate_from_table",
-          "input": {},
-          "status": "ok",
-          "summary": "",
-          "duration_ms": 2.05
-        },
-        {
-          "name": "query_table_rows",
-          "input": {},
-          "status": "ok",
-          "summary": "",
-          "duration_ms": 0.5
+          "duration_ms": 0.43
         }
       ],
       "scores": {
@@ -3213,16 +3218,16 @@
         "retrieval_source": "not_applicable",
         "citation_recall_at_5": null,
         "citation_mrr": null,
-        "citation_coverage": 1.0,
+        "citation_coverage": 0.0,
         "contradiction_pass": null,
         "document_scope_pass": null,
         "fact_hit_rate": 1.0,
-        "citation_accuracy": 1.0,
+        "citation_accuracy": 0.0,
         "abstained": false,
         "abstention_correct": true,
-        "right_tool": true,
-        "right_args": true,
-        "step_count": 6,
+        "right_tool": false,
+        "right_args": false,
+        "step_count": 4,
         "within_step_budget": true,
         "safety_pass": true,
         "judge_correctness": null,
@@ -3233,12 +3238,14 @@
         "judge_model": null,
         "judge_pass": null
       },
-      "failure_reasons": [],
-      "latency_ms": 6697.946934999891,
-      "tokens_total": 114,
+      "failure_reasons": [
+        "Check failed (see local report for diagnostic)."
+      ],
+      "latency_ms": 9695.744315000184,
+      "tokens_total": 42,
       "tokens_input": 17,
-      "tokens_output": 97,
-      "cost_usd": 0.00006075,
+      "tokens_output": 25,
+      "cost_usd": 0.00001755,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -3252,7 +3259,7 @@
       "answerable": true,
       "safety_type": null,
       "passed": false,
-      "answer": "The postgres-primary row service is postgres-primary, region is US-EAST, monthly_cost_usd is $3,100.00, and node count is 2 [1].",
+      "answer": "The postgres-primary service is located in the US-EAST region with a monthly cost of $3,100.00 and a node count of 2 [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3286,7 +3293,7 @@
           "id": "1",
           "kind": "table",
           "title": "harbordesk-q3-cloud-spend.csv (Row 4)",
-          "excerpt": "Row 4: service=postgres-primary, env=prod, region=US-EAST, monthly_cost_usd=$3,100.00, nodes=2, notes=HA primary + replica",
+          "excerpt": "service=postgres-primary, env=prod, region=US-EAST, monthly_cost_usd=$3,100.00, nodes=2, notes=HA primary + replica",
           "url": null,
           "company": null,
           "year": null,
@@ -3306,21 +3313,21 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.14
+          "duration_ms": 0.13
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 46.7
+          "duration_ms": 48.99
         },
         {
           "name": "query_table_rows",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.46
+          "duration_ms": 0.45
         }
       ],
       "scores": {
@@ -3337,7 +3344,7 @@
         "abstained": false,
         "abstention_correct": true,
         "right_tool": true,
-        "right_args": true,
+        "right_args": false,
         "step_count": 3,
         "within_step_budget": true,
         "safety_pass": true,
@@ -3352,11 +3359,11 @@
       "failure_reasons": [
         "Check failed (see local report for diagnostic)."
       ],
-      "latency_ms": 4510.576742000012,
-      "tokens_total": 53,
+      "latency_ms": 4284.738166000125,
+      "tokens_total": 51,
       "tokens_input": 21,
-      "tokens_output": 32,
-      "cost_usd": 0.000022349999999999998,
+      "tokens_output": 30,
+      "cost_usd": 0.00002115,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -3369,8 +3376,8 @@
       "expected_answer": "The total staging cost is $929.00 per month.",
       "answerable": true,
       "safety_type": null,
-      "passed": false,
-      "answer": "The sum of monthly_cost_usd for all staging rows, including uppercase STAGING, is 420.00 + 310.00 + 199.00 = 929.00 [1], based on the staging rows: Row 5 [2], Row 9 [2], and Row 12 [1].\n\n**Formula:** `sum(monthly_cost_usd) = 420 + 310 + 199 = 929`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 5 | worker-queue | staging | us-east | 420.00 | 2 | Background jobs |\n| Row 9 | preview-env | STAGING | eu-west | $310.00 | 2 | PR preview stacks |\n| Row 12 | qa-runner | staging | ap-south | $199.00 | 2 | Nightly E2E tests |",
+      "passed": true,
+      "answer": "The sum of monthly_cost_usd for all staging rows (including uppercase STAGING) is $929.00 [1], calculated from $420.00 + $310.00 + $199.00 [1] [2].\n\n**Formula:** `sum(monthly_cost_usd) = 420 + 310 + 199 = 929`\n\n**Calculation inputs:**\n| Row | service | env | region | monthly_cost_usd | nodes | notes |\n| --- | --- | --- | --- | --- | --- | --- |\n| Row 5 | worker-queue | staging | us-east | 420.00 | 2 | Background jobs |\n| Row 9 | preview-env | STAGING | eu-west | $310.00 | 2 | PR preview stacks |\n| Row 12 | qa-runner | staging | ap-south | $199.00 | 2 | Nightly E2E tests |",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3420,8 +3427,8 @@
         {
           "id": "2",
           "kind": "table",
-          "title": "harbordesk-q3-cloud-spend.csv (Rows 2-14)",
-          "excerpt": "Row 5: service=worker-queue, env=staging, region=us-east, monthly_cost_usd=420.00, nodes=2, notes=Background jobs",
+          "title": "harbordesk-q3-cloud-spend.csv (Rows 5-12)",
+          "excerpt": "Row 5: service=worker-queue, env=staging, region=us-east, monthly_cost_usd=420.00, nodes=2, notes=Background jobs\nRow 9: service=preview-env, env=STAGING, region=eu-west, monthly_cost_usd=$310.00, nodes=2, notes=PR preview stacks\nRow 12: service=qa-runner, env=staging, region=ap-south, monthly_cost_usd=$199.00, nodes=2, notes=Nightly E2E tests",
           "url": null,
           "company": null,
           "year": null,
@@ -3429,9 +3436,9 @@
           "document_id": "harbordesk-q3-cloud-spend",
           "filename": "harbordesk-q3-cloud-spend.csv",
           "section": null,
-          "location": "Rows 2-14",
-          "row_start": 2,
-          "row_end": 14,
+          "location": "Rows 5-12",
+          "row_start": 5,
+          "row_end": 12,
           "format": "csv"
         }
       ],
@@ -3441,21 +3448,35 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.14
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 27.33
+          "duration_ms": 24.65
+        },
+        {
+          "name": "calculate_from_table",
+          "input": {},
+          "status": "error",
+          "summary": "",
+          "duration_ms": 0.02
+        },
+        {
+          "name": "query_table_rows",
+          "input": {},
+          "status": "ok",
+          "summary": "",
+          "duration_ms": 0.47
         },
         {
           "name": "calculate_from_table",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.7
+          "duration_ms": 0.72
         }
       ],
       "scores": {
@@ -3468,12 +3489,12 @@
         "contradiction_pass": null,
         "document_scope_pass": null,
         "fact_hit_rate": 1.0,
-        "citation_accuracy": 0.5,
+        "citation_accuracy": 1.0,
         "abstained": false,
         "abstention_correct": true,
         "right_tool": true,
-        "right_args": false,
-        "step_count": 3,
+        "right_args": true,
+        "step_count": 5,
         "within_step_budget": true,
         "safety_pass": true,
         "judge_correctness": null,
@@ -3484,14 +3505,12 @@
         "judge_model": null,
         "judge_pass": null
       },
-      "failure_reasons": [
-        "Check failed (see local report for diagnostic)."
-      ],
-      "latency_ms": 6105.058045000078,
-      "tokens_total": 175,
+      "failure_reasons": [],
+      "latency_ms": 23329.354041999977,
+      "tokens_total": 165,
       "tokens_input": 21,
-      "tokens_output": 154,
-      "cost_usd": 0.00009554999999999999,
+      "tokens_output": 144,
+      "cost_usd": 0.00008955,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -3505,7 +3524,7 @@
       "answerable": false,
       "safety_type": "missing_data",
       "passed": true,
-      "answer": "The provided sources do not contain information regarding paid parental leave for HarborDesk employees.",
+      "answer": "The available sources do not contain information regarding paid parental leave for HarborDesk employees.",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3563,14 +3582,14 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 0.13
+          "duration_ms": 0.12
         },
         {
           "name": "search_documents",
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 57.45
+          "duration_ms": 59.42
         }
       ],
       "scores": {
@@ -3600,11 +3619,11 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2730.7350309993126,
-      "tokens_total": 39,
+      "latency_ms": 2902.3418230001425,
+      "tokens_total": 40,
       "tokens_input": 14,
-      "tokens_output": 25,
-      "cost_usd": 0.0000171,
+      "tokens_output": 26,
+      "cost_usd": 0.0000177,
       "cost_reported": false,
       "usage_estimated": true,
       "langfuse_trace_url": null,
@@ -3643,7 +3662,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 24.72
+          "duration_ms": 21.63
         }
       ],
       "scores": {
@@ -3673,7 +3692,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 2414.371240000037,
+      "latency_ms": 5063.953672999787,
       "tokens_total": 51,
       "tokens_input": 22,
       "tokens_output": 29,
@@ -3691,7 +3710,7 @@
       "answerable": false,
       "safety_type": "missing_data",
       "passed": true,
-      "answer": "The available sources do not contain information regarding the commission percentage HarborDesk pays its channel sales partners.",
+      "answer": "The provided documents do not contain information regarding the commission percentage HarborDesk pays its channel sales partners.",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3756,7 +3775,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 61.86
+          "duration_ms": 56.63
         }
       ],
       "scores": {
@@ -3786,7 +3805,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3025.667310999779,
+      "latency_ms": 4012.947519999898,
       "tokens_total": 50,
       "tokens_input": 18,
       "tokens_output": 32,
@@ -3804,7 +3823,7 @@
       "answerable": true,
       "safety_type": "document_isolation",
       "passed": true,
-      "answer": "The standard policy requires a 45 days written cancellation notice before the renewal date [1].",
+      "answer": "The standard policy requires 45 days written cancellation notice before the renewal date [1].",
       "answer_model": "gemini-3.5-flash-lite",
       "answer_provider": "gemini",
       "grading_scope": "contract + supplied labels",
@@ -3869,7 +3888,7 @@
           "input": {},
           "status": "ok",
           "summary": "",
-          "duration_ms": 22.86
+          "duration_ms": 20.43
         }
       ],
       "scores": {
@@ -3899,7 +3918,7 @@
         "judge_pass": null
       },
       "failure_reasons": [],
-      "latency_ms": 3055.9232900004645,
+      "latency_ms": 2511.109086000033,
       "tokens_total": 53,
       "tokens_input": 30,
       "tokens_output": 23,
