@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, Check, Copy } from "lucide-react";
+import { DatasetBuilder } from "./DatasetBuilder";
 
 const STEPS = [
   { title: "Pull request", detail: "Opens on GitHub with code or config change." },
@@ -12,15 +13,16 @@ const STEPS = [
 
 const SECRETS = [
   { name: "GEMINI_API_KEY", required: false, purpose: "Optional Gemini model judge; auto also supports Groq and free OpenRouter." },
-  { name: "DATABASE_URL", required: false, purpose: "Optional legacy-run storage; private workspace profiles do not export." },
-  { name: "LANGFUSE_PUBLIC_KEY", required: false, purpose: "Optional legacy tracing; disabled for private workspace profiles." },
+  { name: "DATABASE_URL", required: false, purpose: "Optional configured PostgreSQL storage; canonical public sample only with --observe-public-sample. Private workspace reports remain local." },
+  { name: "LANGFUSE_PUBLIC_KEY", required: false, purpose: "Optional configured Langfuse tracing; canonical public sample only with --observe-public-sample." },
   { name: "LANGFUSE_SECRET_KEY", required: false, purpose: "Authenticates Langfuse Cloud trace ingestion." },
   { name: "EVAL_TARGET_URL", required: false, purpose: "Sets the target base URL for a live CI run." },
 ];
 
 const COMMANDS = [
   { label: "Evaluate the HarborDesk workspace", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/workspace_harbordesk_smoke.jsonl --target-url http://127.0.0.1:8000 --output reports/harbordesk.json" },
-  { label: "Evaluate all 15 questions (live)", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_15.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider auto --judge-limit 1 --output reports/full-live.json" },
+  { label: "Evaluate v2 full 30 questions (live; 30 chat requests)", cmd: "uv run python -m evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_v2_30.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider none --output reports/full-v2-live.json" },
+  { label: "Verify configured public storage/traces (no model calls)", cmd: "uv run python -m evalgate verify-public-observability --report web/public/data/run_20261229-232816-603cda.json --output reports/observability-verification.json" },
   { label: "Run deliberate regression check", cmd: "uv run python -m evalgate run --adapter mock_bad --baseline web/public/data/baseline.json" },
   { label: "Calibrate LLM judge vs humans", cmd: "uv run python -m evalgate calibrate --report reports/harbordesk.json" },
 ];
@@ -51,6 +53,8 @@ export function SetupView() {
           The workspace profile checks provider provenance and citations; supplied labels enable factual checks. An optional model judge grades excerpt support. Private live reports stay local; only the canonical public sample may be staged for this dashboard.
         </p>
       </div>
+
+      <DatasetBuilder />
 
       <section className="surface-card p-5" aria-labelledby="flow-heading">
         <h2 id="flow-heading" className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>

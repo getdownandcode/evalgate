@@ -136,28 +136,31 @@ def parse_judge_json(raw_text: str) -> dict[str, object] | None:
     if not isinstance(data, dict):
         return None
 
-    def _clamp(value: object) -> float | None:
+    def _valid_score(value: object) -> float | None:
         if (
             isinstance(value, bool)
             or not isinstance(value, (int, float))
+            or not 0.0 <= value <= 1.0
             or not math.isfinite(value)
         ):
             return None
-        return round(max(0.0, min(1.0, float(value))), 4)
+        return round(float(value), 4)
 
-    correctness = _clamp(data.get("correctness"))
-    faithfulness = _clamp(data.get("faithfulness"))
-    citation_support = _clamp(data.get("citation_support"))
+    correctness = _valid_score(data.get("correctness"))
+    faithfulness = _valid_score(data.get("faithfulness"))
+    citation_support = _valid_score(data.get("citation_support"))
     if correctness is None or faithfulness is None:
         return None
+    if "citation_support" in data and citation_support is None:
+        return None
     passed = data.get("pass")
-    if not isinstance(passed, bool):
-        passed = faithfulness >= 0.8 and correctness >= 0.7
+    if "pass" in data and not isinstance(passed, bool):
+        return None
     reason = str(data.get("reason") or "").strip()[:400]
     return {
         "correctness": correctness,
         "faithfulness": faithfulness,
-        "citation_support": citation_support if citation_support is not None else faithfulness,
+        "citation_support": citation_support,
         "pass": passed,
         "reason": reason,
     }
@@ -288,8 +291,12 @@ def score_with_judge(
             )
             scores.judge_correctness = float(parsed["correctness"]) if has_truth else None
             scores.judge_faithfulness = float(parsed["faithfulness"])
-            scores.judge_citation_support = float(parsed["citation_support"])
-            scores.judge_pass = bool(parsed["pass"]) if has_truth else None
+            scores.judge_citation_support = (
+                float(parsed["citation_support"])
+                if parsed["citation_support"] is not None
+                else None
+            )
+            scores.judge_pass = parsed["pass"] if has_truth else None
             scores.judge_provider = candidate.provider
             scores.judge_model = actual_model
             reason = str(parsed["reason"])

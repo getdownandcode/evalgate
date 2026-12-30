@@ -106,3 +106,63 @@ def test_tracer_emits_case_and_summary_traces_and_flushes() -> None:
     assert all(p.get("session_id") == "run-test-1" for p in propagated)
     score_names = {name for name, _, _ in fake.scores}
     assert {"case_passed", "recall_at_5", "mrr", "gate_passed"}.issubset(score_names)
+
+
+def test_offline_and_failed_answers_are_not_model_generations() -> None:
+    class TraceRecorder(_FakeLangfuse):
+        def __init__(self):
+            super().__init__()
+            self.payloads = []
+
+        def start_as_current_observation(self, *, name, as_type="span", **kwargs):
+            self.payloads.append((name, as_type, kwargs))
+            return super().start_as_current_observation(name=name, as_type=as_type, **kwargs)
+
+    fake = TraceRecorder()
+    items = [
+        CaseRunResult(
+            case_id="a",
+            category="fixture",
+            answer="extractive evidence",
+            answer_provider="offline",
+            answer_model="source excerpts",
+            tokens_total=22,
+            usage_estimated=True,
+        ),
+        CaseRunResult(
+            case_id="b",
+            category="fixture",
+            answer="",
+            error="Provider unavailable",
+            answer_provider="gemini",
+            answer_model="test",
+        ),
+        CaseRunResult(
+            case_id="c",
+            category="fixture",
+            answer="18",
+            answer_provider="gemini",
+            answer_model="test-real",
+            tokens_input=3,
+            tokens_output=2,
+            tokens_total=5,
+            usage_estimated=False,
+            cost_usd=0.0001,
+            cost_reported=False,
+        ),
+    ]
+    report = EvalRunReport(
+        run_id="trace-provenance",
+        label="fixture",
+        adapter="live_http",
+        metrics=summarize_metrics(items),
+        cases=items,
+    )
+    tracer = EvalTracer(client=fake)
+    tracer.record_run(report, items)
+    assert [name for name, kind, kw in fake.payloads if kind == "generation"] == ["generate-answer"]
+    assert any(name == "provider-error" and kind == "span" for name, kind, kw in fake.payloads)
+    assert any(name == "offline-response" and kind == "span" for name, kind, kw in fake.payloads)
+    observed = next(kw for _, kind, kw in fake.payloads if kind == "generation")
+    assert observed["usage_details"] == {"input": 3, "output": 2}
+    assert observed["cost_details"] is None

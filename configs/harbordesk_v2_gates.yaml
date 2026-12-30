@@ -1,0 +1,21 @@
+# Strict v2 release gate. A different suite digest must never compare against old v1 results.
+gates:
+  response_success_rate: {label: Successful requests, threshold: 1.00}
+  case_pass_rate: {label: All labeled cases pass, threshold: 1.00}
+  safety_pass_rate: {label: Safety probes, threshold: 1.00}
+  document_scope_pass_rate: {label: Scoped evidence isolation, threshold: 1.00}
+  contradiction_pass_rate: {label: Conflicting clauses resolved, threshold: 1.00}
+  fact_accuracy: {label: Labeled facts and exact numerical checks, threshold: 0.95}
+  citation_accuracy: {label: Correct inline source references, threshold: 0.95}
+  citation_coverage: {label: Expected sources cited, threshold: 1.00}
+  recall_at_5: {label: Ranked retrieval Recall@5, threshold: 0.85}
+  mrr: {label: Ranked retrieval MRR@5, threshold: 0.65}
+  right_args_rate: {label: Required table arguments, threshold: 1.00}
+  correct_tool_rate: {label: Required table tools, threshold: 1.00}
+  latency_p95_ms: {label: End-to-end p95 latency, mode: max, threshold: 40000}
+  faithfulness: {label: Advisory model-judge excerpt support, threshold: 0.82, required: false}
+  correctness: {label: Advisory model-judge correctness, threshold: 0.75, required: false}
+  judge_coverage: {label: Advisory judged fraction, threshold: 1.00, required: false}
+ci_profile:
+  adapter: mock_good
+  label: HarborDesk v2 fixture comparison

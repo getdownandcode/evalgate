@@ -7,9 +7,11 @@ are unset or the optional SDK is absent.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
+import time
 from typing import Any
 
 from evalgate import __version__
@@ -17,7 +19,7 @@ from evalgate.models import CaseRunResult, EvalRunReport
 
 _SECRET_RE = re.compile(
     r"(?:sk-lf-[A-Za-z0-9_-]{8,}|pk-lf-[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{8,}|"
-    r"AIza[A-Za-z0-9_-]{8,}|AQ\.Ab8[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{12,})"
+    r"AIza[A-Za-z0-9_-]{8,}|AQ\.Ab8[A-Za-z0-9_-]{8,}|sk-or-v1-[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{12,})"
 )
 
 
@@ -47,6 +49,7 @@ class EvalTracer:
         self._client: Any = client
         self._propagate: Any = propagate_fn
         self._base_url = _resolve_base_url()
+        self.verified = False
         if client is not None:
             if self._propagate is None:
                 from contextlib import nullcontext
@@ -71,6 +74,7 @@ class EvalTracer:
                 environment=environment,
                 release=release,
                 mask=mask_sensitive_data,
+                timeout=10,
             )
             if not lf.auth_check():
                 print(
@@ -81,12 +85,22 @@ class EvalTracer:
             self._client = lf
             self._propagate = propagate_attributes
         except Exception as exc:
-            print(f"[evalgate] Warning: Langfuse init skipped ({exc})", file=sys.stderr)
+            print(
+                f"[evalgate] Warning: Langfuse init failed ({type(exc).__name__})", file=sys.stderr
+            )
             self._client = None
 
     @property
     def enabled(self) -> bool:
         return self._client is not None
+
+    @staticmethod
+    def trace_identity(run_id: str, case_id: str) -> str:
+        return hashlib.sha256(f"evalgate:{run_id}:{case_id}".encode()).hexdigest()[:32]
+
+    @staticmethod
+    def score_identity(run_id: str, case_id: str, metric: str) -> str:
+        return hashlib.sha256(f"evalgate:{run_id}:{case_id}:{metric}".encode()).hexdigest()
 
     def _trace_case(self, report: EvalRunReport, item: CaseRunResult) -> str | None:
         lf = self._client
@@ -111,6 +125,7 @@ class EvalTracer:
             with lf.start_as_current_observation(
                 name="evaluate-case",
                 as_type="agent",
+                trace_context={"trace_id": self.trace_identity(report.run_id, item.case_id)},
                 input={
                     "question": item.question,
                     "answerable": item.answerable,
@@ -140,7 +155,13 @@ class EvalTracer:
                     with lf.start_as_current_observation(
                         name="retrieve-evidence",
                         as_type="retriever",
-                        input={"question": item.question, "expected_pages": expected_pages},
+                        input={
+                            "question": item.question,
+                            "expected_pages": expected_pages,
+                            "expected_sources": [
+                                s.model_dump(exclude_none=True) for s in item.expected_pages
+                            ],
+                        },
                         output={
                             "retrieved_pages": item.retrieved_pages,
                             "citations_count": len(item.citations),
@@ -164,27 +185,43 @@ class EvalTracer:
                     ):
                         pass
 
-                # 3. Target LLM generation observation with model, tokens, and cost
-                est_in = max(1, len(item.question) // 4) if item.tokens_total else 0
-                est_out = max(0, item.tokens_total - est_in)
+                # A failed or offline answer is not a successful LLM generation.
+                metadata = {
+                    "usage_estimated": item.usage_estimated,
+                    "latency_ms": round(item.latency_ms, 2),
+                    "abstained": item.scores.abstained,
+                    "citation_count": len(item.citations),
+                    "answer_provider": item.answer_provider,
+                    "answer_model": item.answer_model,
+                }
+                live_generation = bool(
+                    item.answer_model
+                    and item.answer_provider
+                    and not item.error
+                    and item.answer_provider.casefold() in {"gemini", "groq", "openrouter"}
+                )
+                generation_args = {}
+                if live_generation:
+                    generation_args = {
+                        "model": item.answer_model,
+                        "usage_details": {"input": item.tokens_input, "output": item.tokens_output}
+                        if not item.usage_estimated
+                        and item.tokens_input is not None
+                        and item.tokens_output is not None
+                        else None,
+                        "cost_details": {"total": item.cost_usd} if item.cost_reported else None,
+                    }
                 with lf.start_as_current_observation(
-                    name="generate-answer",
-                    as_type="generation",
-                    model=item.answer_model or f"{report.adapter}-no-model",
+                    name="generate-answer"
+                    if live_generation
+                    else ("provider-error" if item.error else "offline-response"),
+                    as_type="generation" if live_generation else "span",
                     input=[{"role": "user", "content": item.question}],
                     output=[{"role": "assistant", "content": item.answer}],
-                    usage_details={"input": est_in, "output": est_out}
-                    if item.tokens_total
-                    else None,
-                    cost_details={"total": item.cost_usd} if item.cost_usd else None,
-                    metadata={
-                        "usage_estimated": item.usage_estimated,
-                        "latency_ms": round(item.latency_ms, 2),
-                        "abstained": item.scores.abstained,
-                        "citation_count": len(item.citations),
-                    },
+                    metadata=metadata,
                     level="ERROR" if item.error else "DEFAULT",
                     status_message=item.error,
+                    **generation_args,
                 ):
                     pass
 
@@ -219,7 +256,10 @@ class EvalTracer:
                             "citation_support": item.scores.judge_citation_support,
                             "reason": item.scores.judge_reason,
                         },
-                        metadata={"judge_model": report.judge_model},
+                        metadata={
+                            "judge_model": item.scores.judge_model,
+                            "judge_provider": item.scores.judge_provider,
+                        },
                     ):
                         pass
 
@@ -256,6 +296,7 @@ class EvalTracer:
                 for name, val, dtype in score_pairs:
                     lf.score_current_trace(
                         name=name,
+                        score_id=self.score_identity(report.run_id, item.case_id, name),
                         value=val,
                         data_type=dtype,
                         comment=comment if name in ("case_passed", "judge_correctness") else None,
@@ -266,11 +307,75 @@ class EvalTracer:
                     item.langfuse_trace_url = lf.get_trace_url(trace_id=trace_id)
                 return item.langfuse_trace_url
 
+    def _confirm_summary(self, trace_id: str, name: str) -> bool:
+        """Query the actual v5 Observations API, bounded for eventual consistency."""
+        for attempt in range(3):
+            try:
+                found = self._client.api.observations.get_many(
+                    trace_id=trace_id,
+                    name=name,
+                    limit=1,
+                    fields="core",
+                    request_options={"timeout_in_seconds": 5, "max_retries": 0},
+                )
+            except Exception:
+                return False
+            if any(
+                getattr(row, "name", None) == name and getattr(row, "trace_id", None) == trace_id
+                for row in found.data
+            ):
+                return True
+            if attempt < 2:
+                time.sleep(1)
+        return False
+
+    def record_replay(self, report: EvalRunReport) -> str | None:
+        """Verify observability using one explicitly historical summary, no generation."""
+        if not self._client or not report.observability_replay or not report.source_run_id:
+            return None
+        lf = self._client
+        trace_id = self.trace_identity(report.run_id, "verification")
+        try:
+            with self._propagate(
+                trace_name="verify-observability",
+                session_id=report.run_id,
+                tags=["evalgate", "historical-replay", "no-new-inference"],
+                metadata={"source_run_id": report.source_run_id},
+            ):
+                with lf.start_as_current_observation(
+                    name="verify-observability",
+                    as_type="span",
+                    trace_context={"trace_id": trace_id},
+                    input={
+                        "source_run_id": report.source_run_id,
+                        "source_revision": report.target_revision,
+                    },
+                    output={
+                        "historical_case_count": report.total_cases,
+                        "historical_gate_passed": report.passed_gate,
+                        "new_model_calls": 0,
+                    },
+                ) as observation:
+                    actual_id = getattr(observation, "trace_id", None)
+                    url = lf.get_trace_url(trace_id=actual_id) if actual_id else None
+            lf.flush()
+            self.verified = self._confirm_summary(trace_id, "verify-observability")
+            report.langfuse_trace_url = url
+            return url
+        except Exception as exc:
+            print(
+                f"[evalgate] Historical observation verification failed ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
+            return None
+
     def record_run(self, report: EvalRunReport, cases: list[CaseRunResult]) -> str | None:
         """Emit one trace per case (grouped by session_id=run_id) plus a run-summary trace."""
         if not self._client:
             return None
         lf = self._client
+        if report.langfuse_trace_url:
+            return report.langfuse_trace_url
         try:
             for item in cases:
                 self._trace_case(report, item)
@@ -285,6 +390,7 @@ class EvalTracer:
                 with lf.start_as_current_observation(
                     name="evaluate-run",
                     as_type="agent",
+                    trace_context={"trace_id": self.trace_identity(report.run_id, "summary")},
                     input={
                         "label": report.label,
                         "adapter": report.adapter,
@@ -325,12 +431,26 @@ class EvalTracer:
                         if value is not None:
                             run_scores.append((metric, float(value), "NUMERIC"))
                     for name, val, dtype in run_scores:
-                        lf.score_current_trace(name=name, value=val, data_type=dtype)
+                        lf.score_current_trace(
+                            name=name,
+                            value=val,
+                            data_type=dtype,
+                            score_id=self.score_identity(report.run_id, "summary", name),
+                        )
                     trace_id = getattr(summary_obs, "trace_id", None)
                     trace_url = lf.get_trace_url(trace_id=trace_id) if trace_id else None
 
             lf.flush()
+            # Flush means submitted, not persisted. One bounded read-back through
+            # the installed v5 Observations API proves the summary is queryable.
+            report.langfuse_trace_url = trace_url
+            self.verified = self._confirm_summary(
+                self.trace_identity(report.run_id, "summary"), "evaluate-run"
+            )
             return trace_url
         except Exception as exc:
-            print(f"[evalgate] Warning: Langfuse tracing skipped ({exc})", file=sys.stderr)
+            print(
+                f"[evalgate] Warning: Langfuse tracing failed ({type(exc).__name__})",
+                file=sys.stderr,
+            )
             return None

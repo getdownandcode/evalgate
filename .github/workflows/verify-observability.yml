@@ -1,0 +1,36 @@
+name: Verify public observability integrations
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/verify-observability.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: evalgate-observability-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra postgres --extra langfuse
+      - name: Verify existing services using one historical real public smoke
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL || vars.LANGFUSE_HOST || 'https://jp.cloud.langfuse.com' }}
+        run: |
+          uv run --no-sync python -m evalgate verify-public-observability             --report web/public/data/run_20261229-232816-603cda.json             --output reports/observability-verification.json --migrate-schema
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observability-verification-${{ github.run_attempt }}
+          path: reports/observability-verification.json
+          if-no-files-found: warn

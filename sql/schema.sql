@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     metrics_json JSONB NOT NULL,
     gate_results_json JSONB NOT NULL,
     worst_case_json JSONB,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    report_json JSONB
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_runs_created_at ON eval_runs (created_at DESC);
@@ -52,3 +53,6 @@ CREATE TABLE IF NOT EXISTS eval_case_results (
 
 CREATE INDEX IF NOT EXISTS idx_eval_case_results_run_id ON eval_case_results (run_id);
 CREATE INDEX IF NOT EXISTS idx_eval_case_results_case_id ON eval_case_results (case_id);
+
+-- Non-destructive migration for existing installs; new rows preserve the complete report.
+ALTER TABLE eval_runs ADD COLUMN IF NOT EXISTS report_json JSONB;

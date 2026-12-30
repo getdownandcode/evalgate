@@ -1,5 +1,6 @@
 import type { EvalRunReport } from "../types";
 import { fmtPct, fmtRatio } from "../lib/format";
+import { findGate } from "../lib/report";
 
 interface MetricChartProps {
   current: EvalRunReport;
@@ -10,69 +11,44 @@ interface BarDatum {
   label: string;
   baseline: number | null;
   current: number | null;
-  threshold: number;
+  threshold: number | null;
+  mode: "min" | "max" | null;
+  failed: boolean;
   formatter: (v: number | null) => string;
 }
 
 export function MetricChart({ current, baseline }: MetricChartProps) {
-  const thresholdFor = (metric: string, fallback: number): number =>
-    current.gate_results.find((g) => g.metric === metric)?.threshold ?? fallback;
-  const rows: BarDatum[] = [
-    {
-      label: "Recall@5",
-      baseline: baseline?.metrics.recall_at_5 ?? null,
-      current: current.metrics.recall_at_5,
-      threshold: thresholdFor("recall_at_5", 0.8),
-      formatter: (v) => fmtRatio(v, 2),
-    },
-    {
-      label: "MRR",
-      baseline: baseline?.metrics.mrr ?? null,
-      current: current.metrics.mrr,
-      threshold: thresholdFor("mrr", 0.65),
-      formatter: (v) => fmtRatio(v, 2),
-    },
-    {
-      label: "Fact accuracy",
-      baseline: baseline?.metrics.fact_accuracy ?? null,
-      current: current.metrics.fact_accuracy,
-      threshold: thresholdFor("fact_accuracy", 0.8),
-      formatter: (v) => fmtPct(v, 0),
-    },
-    {
-      label: "Citations",
-      baseline: baseline?.metrics.citation_accuracy ?? null,
-      current: current.metrics.citation_accuracy,
-      threshold: thresholdFor("citation_accuracy", 0.8),
-      formatter: (v) => fmtPct(v, 0),
-    },
-    {
-      label: "Correct tool",
-      baseline: baseline?.metrics.correct_tool_rate ?? null,
-      current: current.metrics.correct_tool_rate,
-      threshold: thresholdFor("correct_tool_rate", 0.85),
-      formatter: (v) => fmtPct(v, 0),
-    },
-    {
-      label: "Safety & refusal",
-      baseline: baseline?.metrics.safety_pass_rate ?? null,
-      current: current.metrics.safety_pass_rate,
-      threshold: thresholdFor("safety_pass_rate", 0.9),
-      formatter: (v) => fmtPct(v, 0),
-    },
-  ];
+  const rows: BarDatum[] = ([
+    ["recall_at_5", "Recall@5", (v: number | null) => fmtRatio(v, 2)],
+    ["mrr", "MRR", (v: number | null) => fmtRatio(v, 2)],
+    ["fact_accuracy", "Fact accuracy", (v: number | null) => fmtPct(v, 0)],
+    ["citation_accuracy", "Citations", (v: number | null) => fmtPct(v, 0)],
+    ["correct_tool_rate", "Correct tool", (v: number | null) => fmtPct(v, 0)],
+    ["safety_pass_rate", "Safety & refusal", (v: number | null) => fmtPct(v, 0)],
+  ] as const).map(([metric,label,formatter]) => {
+    const gate = findGate(current,metric);
+    return {
+      label,
+      baseline: gate?.baseline ?? baseline?.metrics[metric] ?? null,
+      current: current.metrics[metric] ?? null,
+      threshold: gate?.threshold ?? null,
+      mode: gate?.mode ?? null,
+      failed: gate?.status === "FAIL",
+      formatter,
+    };
+  });
+  const hasBaseline = rows.some(row=>row.baseline!==null);
+  const hasGate = rows.some(row=>row.threshold!==null);
 
   return (
     <section className="surface-card p-5" aria-labelledby="chart-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="min-w-0">
           <h2 id="chart-heading" className="text-sm font-medium" style={{ color: "var(--color-text-primary)" }}>
-            {baseline ? "Quality scores vs baseline" : "Quality scores vs gate thresholds"}
+            {hasBaseline ? "Quality scores vs recorded baseline" : "Quality scores"}
           </h2>
           <p className="mt-1 text-xs" style={{ color: "var(--color-text-muted)" }}>
-            {baseline
-              ? "Normalized 0–1 scale. Vertical tick marks the minimum gate threshold."
-              : "Normalized 0–1 scale. Live runs are never compared against the synthetic 1.00 mock baseline."}
+            Normalized 0–1 scale. A tick marks an actual configured gate; absent ticks mean the metric was not gated.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: "var(--color-text-secondary)" }}>
@@ -98,7 +74,7 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
               style={{ backgroundColor: "var(--color-text-secondary)" }}
               aria-hidden="true"
             />
-            Gate min
+            {hasGate ? "Configured gate" : "No configured gates"}
           </span>
         </div>
       </div>
@@ -107,8 +83,8 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
         {rows.map((row) => {
           const basePct = Math.max(0, Math.min(100, (row.baseline ?? 0) * 100));
           const curPct = Math.max(0, Math.min(100, (row.current ?? 0) * 100));
-          const gatePct = Math.max(0, Math.min(100, row.threshold * 100));
-          const belowGate = row.current !== null && row.current < row.threshold;
+          const gatePct = row.threshold === null ? null : Math.max(0, Math.min(100, row.threshold * 100));
+          const belowGate = row.failed;
 
           return (
             <div key={row.label} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[140px_minmax(0,1fr)_96px] sm:items-center sm:gap-4">
@@ -120,7 +96,7 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
                 className="relative h-6 overflow-hidden rounded-md"
                 style={{ backgroundColor: "var(--color-bg-elevated)", border: "1px solid var(--color-border-hairline)" }}
                 role="img"
-                aria-label={`${row.label}: selected ${row.formatter(row.current)}, baseline ${row.formatter(row.baseline)}, gate minimum ${row.formatter(row.threshold)}`}
+                aria-label={`${row.label}: selected ${row.formatter(row.current)}, baseline ${row.formatter(row.baseline)}, ${row.threshold === null ? "not gated" : `gate ${row.mode} ${row.formatter(row.threshold)}`}`}
               >
                 {row.baseline !== null && (
                   <div
@@ -143,7 +119,7 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
                     }}
                   />
                 )}
-                <div
+                {gatePct !== null && <div
                   className="absolute inset-y-0 w-px"
                   style={{
                     insetInlineStart: `${gatePct}%`,
@@ -151,7 +127,7 @@ export function MetricChart({ current, baseline }: MetricChartProps) {
                     opacity: 0.65,
                   }}
                   aria-hidden="true"
-                />
+                />}
               </div>
 
               <div className="flex items-baseline justify-between gap-2 text-xs sm:justify-end">

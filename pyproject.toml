@@ -34,6 +34,9 @@ packages = ["src/evalgate"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# DeepEval is an optional direct-use SDK, not a plugin used by EvalGate tests.
+# Its auto-loaded pytest plugin imports telemetry before any test fixture can opt out.
+addopts = ["-p", "no:deepeval"]
 
 [tool.ruff]
 target-version = "py312"

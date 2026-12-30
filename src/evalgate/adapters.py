@@ -271,13 +271,21 @@ def _extract_response(
     if abstained is not None and not isinstance(abstained, bool):
         protocol_errors.append("Explicit abstention flag must be boolean.")
 
-    tokens_in = _to_int(get_by_path(payload, rmap.tokens_input))
-    tokens_out = _to_int(get_by_path(payload, rmap.tokens_output))
-    if tokens_in is None:
-        tokens_in = _to_int(payload.get("tokens_input")) or _to_int(payload.get("input_tokens"))
-    if tokens_out is None:
-        tokens_out = _to_int(payload.get("tokens_output")) or _to_int(payload.get("output_tokens"))
-    cost_usd = _to_float(get_by_path(payload, rmap.cost_usd))
+    def token_count(mapping_path: str | None, *aliases: str) -> int | None:
+        raw = get_by_path(payload, mapping_path)
+        if raw is None:
+            raw = next((payload[key] for key in aliases if payload.get(key) is not None), None)
+        parsed = _to_int(raw)
+        if raw is not None and parsed is None:
+            protocol_errors.append("Reported token usage must be a finite nonnegative integer.")
+        return parsed
+
+    tokens_in = token_count(rmap.tokens_input, "tokens_input", "input_tokens")
+    tokens_out = token_count(rmap.tokens_output, "tokens_output", "output_tokens")
+    raw_cost = get_by_path(payload, rmap.cost_usd)
+    cost_usd = _to_float(raw_cost)
+    if raw_cost is not None and cost_usd is None:
+        protocol_errors.append("Reported cost must be finite and nonnegative.")
 
     raw_error = get_by_path(payload, rmap.error)
     error = fallback_error or (
@@ -314,7 +322,7 @@ def _parse_sse_with_config(
     latency_ms: float,
     pricing: Mapping[str, Any] | None,
 ) -> AgentResponse:
-    merged: dict[str, Any] = {}
+    final_payload: dict[str, Any] | None = None
     error_msg: str | None = None
     delta_parts: list[str] = []
 
@@ -337,18 +345,26 @@ def _parse_sse_with_config(
         elif event_name == config.sse_event or (
             event_name == "message" and get_by_path(payload, config.response_map.answer) is not None
         ):
-            merged.update(payload)
-            if isinstance(payload.get("delta"), str):
+            if get_by_path(payload, config.response_map.answer) is not None:
+                # Each final answer is a complete snapshot. Never carry provider,
+                # citations or retrieval metadata from an older answer forward.
+                final_payload = dict(payload)
+            elif isinstance(payload.get("delta"), str):
                 delta_parts.append(payload["delta"])
-
-    if not merged and delta_parts:
-        merged[config.response_map.answer] = "".join(delta_parts)
-    if not merged and error_msg is None:
+            elif event_name == config.sse_event:
+                # A malformed final answer must not silently reuse a previous one.
+                final_payload = dict(payload)
+    if final_payload is None and delta_parts:
+        # Preserve legacy generic text-only streaming adapters. Dotted mappings
+        # require a properly structured final payload.
+        if "." not in config.response_map.answer:
+            final_payload = {config.response_map.answer: "".join(delta_parts)}
+    if final_payload is None and error_msg is None:
         error_msg = "SSE stream ended without a matching answer event."
 
     return _extract_response(
         case,
-        merged,
+        final_payload or {},
         config.response_map,
         latency_ms=latency_ms,
         pricing=pricing,
@@ -406,13 +422,12 @@ def call_adapter_api(
 
     try:
         for attempt in range(attempts):
-            start = time.perf_counter()
             try:
                 if config.method == "GET":
                     resp = http.get(url, params=body, headers=headers, timeout=req_timeout)
                 else:
                     resp = http.post(url, json=body, headers=headers, timeout=req_timeout)
-                if resp.status_code >= 400:
+                if not 200 <= resp.status_code < 300:
                     retry_after = resp.headers.get("Retry-After")
                     retry_note = f" (Retry-After: {retry_after.strip()})" if retry_after else ""
                     snippet = " ".join(resp.text.strip().split())[:200]

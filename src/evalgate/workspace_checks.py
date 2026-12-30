@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 import re
 
-from evalgate.metrics_code import citation_markers, source_matches
-from evalgate.models import AgentResponse, EvalCase
+from evalgate.metrics_code import _to_int, citation_markers, source_matches
+from evalgate.models import AgentResponse, CitationRecord, EvalCase, EvidenceSpec
 
 _NON_MODELS = {
     "",
@@ -24,6 +24,35 @@ _NON_MODELS = {
     "disabled",
     "source_excerpts",
 }
+
+
+def _backed_by_retrieval(citation: CitationRecord, hit: dict) -> bool:
+    """A citation may pinpoint a row inside a retrieved chunk, never an unrelated page."""
+    location = EvidenceSpec(
+        filename=citation.filename, page=citation.page, section=citation.section
+    )
+    if hit.get("document_id") != citation.document_id or not source_matches(location, hit):
+        return False
+    if citation.row_start is None and citation.row_end is None:
+        return True
+    start = _to_int(hit.get("row_start"))
+    end = _to_int(hit.get("row_end")) if hit.get("row_end") is not None else start
+    cited_start = citation.row_start if citation.row_start is not None else citation.row_end
+    cited_end = citation.row_end if citation.row_end is not None else cited_start
+    return (
+        start is not None
+        and end is not None
+        and cited_start is not None
+        and cited_end is not None
+        and start <= cited_start <= cited_end <= end
+    )
+
+
+def _finite_score(score: object) -> bool:
+    try:
+        return type(score) in {float, int} and math.isfinite(score)
+    except OverflowError:
+        return False
 
 
 def score_live_contract(
@@ -48,6 +77,8 @@ def score_live_contract(
         failures.append("An inline citation points to a missing record.")
     if not abstained and not markers:
         failures.append("A substantive answer must contain an inline evidence citation.")
+    if response.declared_abstention is True and (markers or citations):
+        failures.append("An explicit abstention must not contain evidence citations.")
     for hit in response.retrieved_pages:
         filename, document_id = hit.get("filename"), hit.get("document_id")
         if (
@@ -56,11 +87,6 @@ def score_live_contract(
             or inventory.get(filename) != document_id
         ):
             failures.append("Ranked evidence does not resolve to a ready workspace document.")
-    retrieved_ids = {
-        hit.get("document_id")
-        for hit in response.retrieved_pages
-        if isinstance(hit.get("document_id"), str)
-    }
     # A structured calculation can be executed without text retrieval. Require the
     # actual successful row tool and matching document ID, not a claimed calculation.
     table_tools = {"calculate_from_table": "calculation", "query_table_rows": "table"}
@@ -79,8 +105,10 @@ def score_live_contract(
             failures.append(
                 f"Citation {citation.id} does not resolve to a ready workspace document."
             )
+        # A document may span hundreds of pages. Match its reported location too,
+        # rather than allowing a retrieved page to authenticate any other page.
         backed = (
-            citation.document_id in retrieved_ids
+            any(_backed_by_retrieval(citation, hit) for hit in response.retrieved_pages)
             or (citation.kind, citation.document_id) in table_evidence
         )
         if not backed:
@@ -96,8 +124,7 @@ def score_live_contract(
             return (
                 hit.get("retrieval_method") in {"semantic", "hybrid"}
                 and bool(hit.get("embedding_model"))
-                and type(score) in {float, int}
-                and math.isfinite(score)
+                and _finite_score(score)
                 and (not case.evidence or any(source_matches(spec, hit) for spec in case.evidence))
             )
 

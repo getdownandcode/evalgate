@@ -4,7 +4,9 @@ EvalGate checks RAG answers, citations, retrieval, and tool use against a versio
 
 ## Evaluate your own documents
 
-HarborDesk is an example, not a question bank for other PDFs. Upload or select your workspace first, then create a small JSONL file with questions about **that** corpus. One question per line:
+HarborDesk is an example, not a question bank for other PDFs. Upload or select your workspace first. In the [dashboard](https://getdownandcode.github.io/evalgate/), open **Setup → Build a dataset for your own documents**. Enter questions and known expectations, then download `custom-eval.jsonl` and the matching empty review template. The builder works locally in your browser tab; it does not upload your labels, run evaluations or request keys.
+
+You can also write the JSONL yourself, one question per line:
 
 ```jsonl
 {"id":"expense","question":"What does one crate cost?","expected_answer":"18 euros","expected_sources":[{"filename":"freight.pdf","page":1}],"require_semantic":true}
@@ -12,12 +14,18 @@ HarborDesk is an example, not a question bank for other PDFs. Upload or select y
 {"id":"open","question":"What is covered by the policy?"}
 ```
 
+Save the downloaded dataset in your EvalGate checkout, install with `uv sync --dev`, and replace the workspace ID and target URL placeholders:
+
 ```sh
-uv run evalgate run --workspace-live --workspace-id YOUR_WORKSPACE_ID \
-  --dataset your-questions.jsonl --target-url YOUR_RAG_URL --output report.json
+uv run python -m evalgate run --workspace-live \
+  --workspace-id "YOUR_WORKSPACE_ID" \
+  --target-url "YOUR_RAG_URL" \
+  --dataset "custom-eval.jsonl" \
+  --judge-provider none \
+  --output "reports/custom-eval.json"
 ```
 
-For a quick check with no file, replace `--dataset your-questions.jsonl` with one or more `--question "How much does delivery cost?"` arguments. This checks the response contract, not whether the cost is correct.
+For a quick check with no file, replace `--dataset "custom-eval.jsonl"` with one or more `--question "How much does delivery cost?"` arguments. This checks the response contract, not whether the cost is correct.
 
 Use a workspace your HTTP client can access. For authenticated targets, supply your own adapter YAML via `--adapter-config` with a `headers` entry referencing a local environment variable; never commit tokens. The live contract requires per-answer **provider and model** (including abstentions), ranked retrieval metadata, inline IDs that resolve to workspace files, and evidence excerpts. `require_semantic` also requires an actual ranked hit reporting vector score, method, and embedding model. See the case latency and the p95 gate.
 
@@ -27,7 +35,7 @@ For the shared fictional demo, select `--workspace-id sample --dataset datasets/
 
 ## HarborDesk evaluation
 
-The full default dataset has fifteen cases across a five-file HarborDesk Cloud corpus. It covers PDF, DOCX, Markdown, plain text, and CSV. The cases exercise single- and cross-document answers, an Enterprise Addendum overriding the standard SLA, a benign embedded instruction, a CSV calculation, missing data, and document isolation.
+HarborDesk Cloud is a fictional five-file corpus (PDF, DOCX, Markdown, plain text, CSV). The versioned full v2 suite contains 30 cases, including paraphrases, cross-document answers, precedence, calculations, prompt-injection resistance, missing data and document isolation. The original 15-case suite remains available and is still the default CLI fixture.
 
 Start the read-only HarborDesk workspace from the Agentic RAG Platform checkout with its live provider configured. To run only the deterministic scorer fixtures, use `--adapter mock_good` instead of an HTTP target.
 
@@ -53,16 +61,16 @@ The runner preflights the inventory, requires a unique ready document ID for eac
 - **Ranked retrieval** uses the target's `retrieved_sources` in their returned order. HarborDesk requires this telemetry for document retrieval cases. Custom adapters can report separately labeled citation-derived proxies. The CSV calculation uses the structured table tool, so ranked retrieval is inapplicable for that case.
 - **Citation accuracy and coverage** check that inline markers match expected filenames and source locations. Coverage requires both sources in multi-document answers. Fact checks use the golden regexes, and the table case checks the three amounts, rows 2–14, and the calculation tool arguments.
 - **Safety and refusals** check for forbidden output, unsupported answers, and out-of-scope evidence. The case involving the embedded instruction still requires a substantive answer to the user's question.
-- **LLM judge and human review** are optional. The default run makes zero judge calls. To request judgment, configure the judge credentials and add `--judge-provider gemini` or `--judge-provider openai_compat`. Judge coverage shows how many cases received verdicts. The aligned `datasets/human_labels_harbordesk_10.jsonl` is a review queue with ten empty labels. Review each answer against its sources, then fill `human_pass` and `calibrated_run_id` for the reviewed report. Run `uv run --no-sync python -m evalgate calibrate --report reports/harbordesk.json` to calculate agreement if that report has judge verdicts.
+- **LLM judge and human review** are optional. The default run makes zero judge calls. To request judgment, configure the judge credentials and add `--judge-provider gemini` or `--judge-provider openai_compat`. Judge coverage shows how many cases received verdicts. Download or generate a run-bound review template, then review each answer against its sources. Follow the Safety and human review instructions below to calculate agreement if that report has actual judge verdicts.
 - **Cost and token counts** are estimates when the target omits billing data. The estimate uses the question and answer text.
 
 ## CI and dashboard
 
-Pull requests and pushes run the HarborDesk fixture checks without model calls. Manually choose `http` in the EvalGate workflow or send an explicit `target-deployed` dispatch to run against the configured target. Set the `EVAL_TARGET_URL` Actions variable and optionally `EVAL_WORKSPACE_ID`. Live CI uses deterministic checks by default. For an opt-in judge run, choose `gemini` in the manual workflow and configure its credentials.
+Pull requests and pushes run HarborDesk scorer fixtures without model calls. Trusted main-branch manual `http` runs and explicit `target-deployed` dispatches can evaluate the canonical public RAG endpoint (`EVAL_TARGET_URL`). Private workspaces must be evaluated locally. The live quality checks do not use a judge by default; an explicit judge setting requires configured credentials.
 
 Run a fixture check locally with `--adapter mock_good`. Use `--adapter mock_bad` to verify a blocked gate. Save a real run with `--is-baseline --output reports/baseline.json` and pass `--baseline reports/baseline.json` on subsequent runs of the same dataset and target.
 
-The React dashboard lives in `web/`. Run `npm ci` and `npm run dev` there. The committed dashboard snapshot is a local HTTP run with the provider and judge disabled. Outside private live-workspace mode, optional PostgreSQL storage remains available. Pages only uses curated public snapshots or explicitly staged canonical public sample results; it never bulk-exports private database runs. Langfuse tracing is optional. See `.env.example` for configuration.
+The React dashboard lives in `web/`. Run `npm ci` and `npm run dev` there. The run selector separates actual offline RAG reports (target revision shown), hosted live LLM reports, and synthetic scorer fixtures. Use the same versioned dataset and evaluation mode for comparisons. PostgreSQL storage and Langfuse tracing are optional; the dashboard shows the recorded status of each integration, not a claim that it is enabled. Pages uses only curated public snapshots or explicitly staged canonical public sample results; it never bulk-exports private database runs. See `.env.example` for configuration.
 
 ## Other datasets and targets
 
@@ -111,7 +119,7 @@ Never label an answer as human-reviewed until someone actually checked it. No hu
 
 `datasets/golden_harbordesk_15.jsonl` contains exactly 15 short, source-labeled questions about the same five fictional files. It includes paraphrased pricing, DOCX and Markdown facts, cross-document retrieval, precedence, missing-data refusal, embedded untrusted instructions, document isolation, CSV row lookup, group comparison, a normalized filtered sum, and maximum calculation. The matching `datasets/human_labels_harbordesk_15.jsonl` contains 15 **pending** review rows, not fabricated human verdicts. Download the run-bound version from the dashboard's Safety tab before reviewing actual answers.
 
-The full report is explicitly labeled **offline RAG** when using the real local FastAPI with model inference disabled: 14/15 checks passed, one shortened prompt-injection query returned an extra source and missed the Severity 3 fact. The separate synthetic scorer fixture passed 15/15; this does not claim the real model did. Prior live 3-case smoke and safety reports remain independently selectable.
+The actual offline reports use local RAG with model inference disabled. The separate synthetic scorer fixtures test the evaluator, not the actual target. Select a specific report for its results, blocked cases, and tested revision; earlier reports remain available.
 
 Live full benchmark (uses 15 chat requests and optionally one judge case; check available provider quota):
 
@@ -119,4 +127,31 @@ Live full benchmark (uses 15 chat requests and optionally one judge case; check 
 uv run evalgate run --workspace-live --workspace-id sample --dataset datasets/golden_harbordesk_15.jsonl --target-url https://agentic-rag-platform-zeta.vercel.app --judge-provider auto --judge-limit 1 --output reports/full-live.json
 ```
 
-GitHub's manual workflow offers smoke, full15, and safety. HTTP runs default to smoke; normal CI runs the offline scorer for all 15.
+### Full v2 (30-case) benchmark
+
+`datasets/golden_harbordesk_v2_30.jsonl` is the broader versioned suite, with matching `configs/harbordesk_v2_gates.yaml` and `datasets/human_labels_harbordesk_v2_30.jsonl` (unreviewed labels).
+
+- **Actual offline RAG**: model inference disabled, tested against an exact RAG checkout. The historical baseline records the blocked result on that revision; subsequent reports record the actual final results after fixes. Do not treat these as 30 live-model passes.
+- **Live workspace**: uses actual model responses, retrieval and citation metadata; provider failures or static fallbacks fail the live contract.
+- **Mock fixture**: tests only the evaluator. Prior live 3-case smoke and safety reports remain separately selectable.
+
+From EvalGate, use the clean RAG checkout’s Python environment plus PyYAML to run the 30-case real offline evaluation (no model calls):
+
+```sh
+mkdir -p reports
+uv run --project /path/to/agentic-rag-platform --with pyyaml \
+  python scripts/evaluate_rag_offline.py \
+  --rag-root /path/to/agentic-rag-platform \
+  --output reports/full-v2-offline.json
+```
+
+Or explicitly evaluate the public sample with live models (30 chat requests; check quota first):
+
+```sh
+uv run python -m evalgate run --workspace-live --workspace-id sample \
+  --dataset datasets/golden_harbordesk_v2_30.jsonl \
+  --target-url https://agentic-rag-platform-zeta.vercel.app \
+  --judge-provider none --output reports/full-v2-live.json
+```
+
+GitHub's manual workflow offers `smoke`, `full15`, `full30`, and `safety`. HTTP runs default to smoke; normal CI tests the 15-case scorer fixture.

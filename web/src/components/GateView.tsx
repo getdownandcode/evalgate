@@ -12,44 +12,45 @@ import {
   fmtRatio,
   fmtUsd,
 } from "../lib/format";
+import { findGate, observabilityLabel, safeReportUrl } from "../lib/report";
 import { MetricChart } from "./MetricChart";
 import { StatusBadge } from "./StatusBadge";
 
 interface GateViewProps {
   current: EvalRunReport;
   baseline: EvalRunReport | null;
+  displayLabel?: string;
   onInspectCase: (item: CaseRunResult) => void;
   fullBenchmark?: RunIndexEntry;
   liveChecks: RunIndexEntry[];
   onSelectRun: (file:string) => void;
 }
 
-export function GateView({ current, baseline, onInspectCase, fullBenchmark, liveChecks, onSelectRun }: GateViewProps) {
+export function GateView({ current, baseline, displayLabel, onInspectCase, fullBenchmark, liveChecks, onSelectRun }: GateViewProps) {
   const m = current.metrics;
   const labeledCases = current.cases.filter((item) => item.grading_scope === "contract + supplied labels").length;
   const b = baseline?.metrics ?? null;
   const worstCaseObj = current.worst_case
     ? current.cases.find((c) => c.case_id === current.worst_case?.case_id) ?? null
     : null;
-  const thresholdFor = (metric: string, fallback: number): number =>
-    current.gate_results.find((g) => g.metric === metric)?.threshold ?? fallback;
-  const recallMin = thresholdFor("recall_at_5", 0.8);
-  const mrrMin = thresholdFor("mrr", 0.65);
-  const faithMin = thresholdFor("faithfulness", 0.82);
-  const citMin = thresholdFor("citation_accuracy", 0.8);
-  const toolMin = thresholdFor("correct_tool_rate", 0.85);
-  const latMax = thresholdFor("latency_p95_ms", 12000);
-  const costMax = thresholdFor("cost_per_query_usd", 0.02);
-  const hasRecordedLiveBaseline =
-    current.adapter === "live_http" &&
-    current.gate_results.some(
-      (g) => g.mode === "min" && g.baseline !== null && g.max_drop !== null,
-    );
+  const gateNote = (metric: string, measured: unknown) => {
+    const gate = findGate(current, metric);
+    return gate ? formatThreshold(gate.metric, gate.mode, gate.threshold)
+      : typeof measured === "number" && Number.isFinite(measured) ? "Reported · not gated" : "Not measured";
+  };
+  const gateFailed = (metric: string) => findGate(current, metric)?.status === "FAIL";
+  const hasRecordedBaseline = current.gate_results.some(g => typeof g.baseline === "number");
   const comparisonLabel = baseline
     ? `vs ${baseline.label} (${formatAdapterLabel(baseline.adapter)})`
-    : hasRecordedLiveBaseline
-      ? "vs recorded baseline"
-      : "thresholds only (no compatible baseline)";
+    : hasRecordedBaseline ? "vs recorded baseline" : "thresholds only (no compatible baseline)";
+  const passedCases = current.cases.filter(c=>c.passed).length;
+  const faithfulnessMeasured = typeof m.faithfulness === "number" && Number.isFinite(m.faithfulness);
+  const tokenNote = current.adapter.startsWith("mock_") ? "fixture usage" : m.usage_estimated === true ? "estimated token usage"
+    : m.usage_estimated === false ? "reported token usage" : "token usage not recorded";
+  const costNote = current.adapter === "offline_rag" ? "inference disabled"
+    : current.cases.every(c=>c.cost_reported===true) ? "reported cost" : "estimated or unrecorded cost";
+  const targetUrl = safeReportUrl(current.target_url);
+  const traceUrl = safeReportUrl(current.langfuse_trace_url);
 
   return (
     <div className="motion-enter space-y-6">
@@ -57,17 +58,17 @@ export function GateView({ current, baseline, onInspectCase, fullBenchmark, live
         <div className="surface-card p-3 flex flex-wrap gap-2 items-center">
           <span className="text-xs" style={{color:"var(--color-text-secondary)"}}>Verified live checks:</span>
           {liveChecks.filter(r=>r.run_id!==current.run_id).map(r=>(
-            <button className="rounded border px-2 py-1 text-xs hover:underline" key={r.run_id} onClick={()=>onSelectRun(r.file)}>{r.label} · 3 cases</button>
+            <button className="rounded border px-2 py-1 text-xs hover:underline" key={r.run_id} onClick={()=>onSelectRun(r.file)}>{r.label} · {r.total_cases} cases</button>
           ))}
         </div>
       )}
       {fullBenchmark && fullBenchmark.run_id !== current.run_id && (
         <section className="surface-card p-4 flex flex-wrap items-center gap-3 justify-between">
           <div>
-            <h2 className="text-sm font-medium">Full HarborDesk benchmark · 15 questions</h2>
-            <p className="mt-1 text-xs" style={{color:"var(--color-text-secondary)"}}>Open the complete evaluation, with its own offline/live status and 15 pending human review rows.</p>
+            <h2 className="text-sm font-medium">Full HarborDesk benchmark · {fullBenchmark.total_cases} questions</h2>
+            <p className="mt-1 text-xs" style={{color:"var(--color-text-secondary)"}}>Open the complete evaluation, with its own offline/live verdict and review queue.</p>
           </div>
-          <button className="rounded border px-3 py-2 text-xs" onClick={()=>onSelectRun(fullBenchmark.file)}>View 15-case benchmark</button>
+          <button className="rounded border px-3 py-2 text-xs" onClick={()=>onSelectRun(fullBenchmark.file)}>View {fullBenchmark.total_cases}-case benchmark</button>
         </section>
       )}
       <section
@@ -89,19 +90,19 @@ export function GateView({ current, baseline, onInspectCase, fullBenchmark, live
                 {formatAdapterLabel(current.adapter)}
               </span>
               <span className="font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
-                {current.total_cases} cases · {fmtDateTime(current.created_at)}
+                {passedCases}/{current.total_cases} cases passed · {fmtDateTime(current.created_at)}
               </span>
             </div>
             <h1
               className="mt-3 text-2xl font-medium tracking-tight"
               style={{ color: "var(--color-text-primary)", letterSpacing: "-0.02em", lineHeight: 1.2 }}
             >
-              {current.label}
+              {displayLabel || current.label}
             </h1>
             <p className="mt-1.5 max-w-[68ch] text-sm" style={{ color: "var(--color-text-secondary)" }}>
               {current.passed_gate
                 ? baseline
-                  ? "All required gates met both minimum thresholds and regression limits against the compatible baseline."
+                  ? "All required configured gates passed against the compatible recorded baseline."
                   : "All required checks passed for this question set."
                 : "One or more required quality gates failed. See the Gate column below for the exact failing rule."}
             </p>
@@ -116,9 +117,9 @@ export function GateView({ current, baseline, onInspectCase, fullBenchmark, live
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {current.langfuse_trace_url && (
+            {traceUrl && (
               <a
-                href={current.langfuse_trace_url}
+                href={traceUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
@@ -129,13 +130,13 @@ export function GateView({ current, baseline, onInspectCase, fullBenchmark, live
                   color: "var(--color-accent-solid)",
                 }}
               >
-                <span>View Langfuse trace</span>
+                <span>Open recorded Langfuse trace</span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
               </a>
             )}
-            {current.target_url && (
+            {targetUrl && current.adapter !== "offline_rag" && (
               <a
-                href={current.target_url}
+                href={targetUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="pressable inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium"
@@ -154,49 +155,64 @@ export function GateView({ current, baseline, onInspectCase, fullBenchmark, live
         </div>
       </section>
 
+      <section className="surface-card p-4" aria-label="Run provenance">
+        <h2 className="text-sm font-medium">Run provenance</h2>
+        <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div><dt style={{color:"var(--color-text-muted)"}}>Dataset version</dt>
+            <dd className="font-mono-num mt-1 break-all">{current.dataset_name}</dd></div>
+          <div><dt style={{color:"var(--color-text-muted)"}}>Tested target revision</dt>
+            <dd className="font-mono-num mt-1 break-all" title={current.target_revision ?? undefined}>
+              {current.target_revision ? current.target_revision.slice(0, 12) : "Not recorded"}</dd></div>
+          <div><dt style={{color:"var(--color-text-muted)"}}>PostgreSQL persistence</dt>
+            <dd className="mt-1">{observabilityLabel(current.observability?.postgres)}</dd></div>
+          <div><dt style={{color:"var(--color-text-muted)"}}>Langfuse trace status</dt>
+            <dd className="mt-1">{observabilityLabel(current.observability?.langfuse)}</dd></div>
+        </dl>
+        <p className="mt-3 text-xs" style={{color:"var(--color-text-muted)"}}>
+          Evaluation run <code>{current.run_id}</code>{current.git_sha ? <> · Evaluator revision <code title={current.git_sha}>{current.git_sha.slice(0,12)}</code></> : null}.
+          Historical reports without runtime provenance do not establish successful storage or tracing.
+        </p>
+      </section>
+
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5" aria-label="Key metrics">
         <KpiCard
           label="Recall@5"
           value={fmtRatio(m.recall_at_5, 2)}
           delta={fmtDeltaRatio(m.recall_at_5, b?.recall_at_5, 2)}
-          note={`min ${fmtRatio(recallMin, 2)}`}
-          failed={m.recall_at_5 !== null && m.recall_at_5 < recallMin}
+          note={gateNote("recall_at_5",m.recall_at_5)}
+          failed={gateFailed("recall_at_5")}
         />
         <KpiCard
           label="MRR"
           value={fmtRatio(m.mrr, 2)}
           delta={fmtDeltaRatio(m.mrr, b?.mrr, 2)}
-          note={`min ${fmtRatio(mrrMin, 2)}`}
-          failed={m.mrr !== null && m.mrr < mrrMin}
+          note={gateNote("mrr",m.mrr)}
+          failed={gateFailed("mrr")}
         />
         <KpiCard
-          label={m.faithfulness !== null ? "Faithfulness" : "Citation accuracy"}
-          value={m.faithfulness !== null ? fmtRatio(m.faithfulness, 2) : fmtPct(m.citation_accuracy, 0)}
+          label={faithfulnessMeasured ? "Faithfulness" : "Citation accuracy"}
+          value={faithfulnessMeasured ? fmtRatio(m.faithfulness, 2) : fmtPct(m.citation_accuracy, 0)}
           delta={
-            m.faithfulness !== null
+            faithfulnessMeasured
               ? fmtDeltaRatio(m.faithfulness, b?.faithfulness, 2)
               : fmtDeltaRatio(m.citation_accuracy, b?.citation_accuracy, 2)
           }
-          note={m.faithfulness !== null ? `LLM judge · min ${fmtRatio(faithMin, 2)}` : `deterministic · min ${fmtPct(citMin, 0)}`}
-          failed={
-            m.faithfulness !== null
-              ? m.faithfulness < faithMin
-              : m.citation_accuracy !== null && m.citation_accuracy < citMin
-          }
+          note={faithfulnessMeasured ? `${current.judge_enabled ? "LLM judge" : "Fixture score"} · ${gateNote("faithfulness",m.faithfulness)}` : `Deterministic · ${gateNote("citation_accuracy",m.citation_accuracy)}`}
+          failed={gateFailed(faithfulnessMeasured ? "faithfulness" : "citation_accuracy")}
         />
         <KpiCard
           label="Correct tool"
-          value={`${m.correct_tool_hits}/${m.correct_tool_total}`}
+          value={m.correct_tool_total > 0 ? `${m.correct_tool_hits}/${m.correct_tool_total}` : "—"}
           delta={fmtPct(m.correct_tool_rate, 0)}
-          note={`min ${fmtPct(toolMin, 0)}`}
-          failed={m.correct_tool_rate !== null && m.correct_tool_rate < toolMin}
+          note={gateNote("correct_tool_rate",m.correct_tool_rate)}
+          failed={gateFailed("correct_tool_rate")}
         />
         <KpiCard
           label="p95 latency / cost"
           value={fmtLatency(m.latency_p95_ms)}
           delta={`${fmtUsd(m.cost_per_query_usd)}/q`}
-          note={`${m.usage_estimated ? "estimated usage" : "exact usage"} · max ${fmtLatency(latMax)}`}
-          failed={m.latency_p95_ms > latMax || m.cost_per_query_usd > costMax}
+          note={`${tokenNote} · ${costNote} · ${gateNote("latency_p95_ms",m.latency_p95_ms)}`}
+          failed={gateFailed("latency_p95_ms") || gateFailed("cost_per_query_usd")}
         />
       </section>
 

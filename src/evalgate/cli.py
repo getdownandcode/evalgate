@@ -26,12 +26,14 @@ from evalgate.metrics_judge import JudgeConfig, score_with_judge
 from evalgate.models import AgentResponse, CaseRunResult, EvalCase, EvalRunReport
 from evalgate.public_sample import (
     FULL_DATASET,
+    FULL_V2_DATASET,
     PUBLIC_DOCUMENTS,
     PUBLIC_TARGET,
     SAFETY_DATASET,
     adapter_digest,
     canonical_suite,
     dataset_digest,
+    sanitized_public_report,
     stage_public_sample,
     validate_public_adapter,
     verify_target_revision,
@@ -41,10 +43,8 @@ from evalgate.store import (
     export_runs_from_postgres,
     load_report_json,
     save_report_json,
-    save_to_postgres,
     update_dashboard_index,
 )
-from evalgate.tracing import EvalTracer
 from evalgate.workspace_checks import score_live_contract
 
 DEFAULT_DATASET = FULL_DATASET
@@ -59,6 +59,12 @@ ARCHIVE_ADAPTER_CONFIG = Path("configs/adapters/project1.yaml")
 
 
 def _dataset_defaults(dataset: Path) -> tuple[Path, Path, Path]:
+    if dataset.name == FULL_V2_DATASET.name:
+        return (
+            Path("configs/harbordesk_v2_gates.yaml"),
+            Path("datasets/human_labels_harbordesk_v2_30.jsonl"),
+            DEFAULT_ADAPTER_CONFIG,
+        )
     if dataset.name == ARCHIVE_DATASET:
         return ARCHIVE_GATES, ARCHIVE_LABELS, ARCHIVE_ADAPTER_CONFIG
     if dataset.name == "golden_harbordesk_10.jsonl":
@@ -127,6 +133,8 @@ def run_evaluation(
     inline_questions: list[str] | None = None,
     judge_limit: int | None = None,
     target_revision: str | None = None,
+    observe_public_sample: bool = False,
+    public_artifact: bool = False,
     timeout: float = 45.0,
 ) -> tuple[EvalRunReport, EvalRunReport | None]:
     if judge_limit is not None and judge_limit < 0:
@@ -204,6 +212,8 @@ def run_evaluation(
         elif any(case.document_scope for case in cases):
             raise ValueError("Document-scoped cases require a workspace adapter.")
 
+    if (observe_public_sample or public_artifact) and not canonical_public:
+        raise ValueError("External observability requires the exact canonical public sample.")
     if target_revision:
         if not canonical_public:
             raise ValueError(
@@ -233,7 +243,10 @@ def run_evaluation(
                 )
             else:
                 resp = call_chat_api(target_url, case, timeout=timeout, pricing=pricing)
-            if resp.error and resp.error.startswith("HTTP 429"):
+            if resp.error and (
+                resp.error.startswith("HTTP 429")
+                or "public demo model budget is exhausted" in resp.error.lower()
+            ):
                 rate_limit_error = resp.error
         elif adapter == "mock_good":
             resp = run_mock_good(case, pricing=pricing)
@@ -293,7 +306,11 @@ def run_evaluation(
             judge_attempts += 1
             scores = score_with_judge(case, resp, scores, judge_cfg)
         if adapter == "http":
-            status_tag = f"ERR ({resp.error})" if resp.error else ("PASS" if passed else "FAIL")
+            status_tag = (
+                ("ERR (request failed)" if public_artifact else f"ERR ({resp.error})")
+                if resp.error
+                else ("PASS" if passed else "FAIL")
+            )
             print(
                 f"[evalgate] [{idx + 1}/{len(cases)}] {case.id} {status_tag} "
                 f"({resp.latency_ms / 1000:.1f}s)",
@@ -334,7 +351,10 @@ def run_evaluation(
                 failure_reasons=failure_reasons,
                 latency_ms=resp.latency_ms,
                 tokens_total=resp.tokens_input + resp.tokens_output,
+                tokens_input=resp.tokens_input,
+                tokens_output=resp.tokens_output,
                 cost_usd=resp.cost_usd,
+                cost_reported=resp.cost_reported,
                 usage_estimated=resp.usage_estimated,
                 error=resp.error,
             )
@@ -346,7 +366,12 @@ def run_evaluation(
     if not judge_cfg.enabled:
         metrics.judge_coverage = None
     gate_results, passed_gate = evaluate_gates(
-        metrics, baseline.metrics if baseline else None, gate_configs
+        metrics,
+        baseline.metrics if baseline else None,
+        gate_configs,
+        skip_missing_metrics=("correctness", "faithfulness", "judge_coverage")
+        if not judge_cfg.enabled
+        else (),
     )
     worst_case = find_worst_case(results)
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
@@ -397,33 +422,25 @@ def run_evaluation(
         calibration=calibration,
     )
 
-    if workspace_live:
-        # Uploaded corpus contents must not silently enter configured tracking/DB services.
-        return report, baseline
-    tracer = EvalTracer()
-    trace_url = tracer.record_run(report, results)
-    if trace_url:
-        report.langfuse_trace_url = trace_url
+    if observe_public_sample:
+        from evalgate.observability import record_public_observability
 
-    if os.getenv("DATABASE_URL", "").strip():
-        try:
-            save_to_postgres(report)
-        except Exception as exc:
-            print(f"[evalgate] Warning: PostgreSQL write skipped ({exc})", file=sys.stderr)
-
+        record_public_observability(report)
+    else:
+        report.observability = {"postgres": "not_requested", "langfuse": "not_requested"}
     return report, baseline
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
     target_url = args.target_url or os.getenv("EVAL_TARGET_URL", DEFAULT_TARGET)
     baseline_path = Path(args.baseline) if args.baseline else None
-    if args.workspace_live:
+    if args.adapter == "http":
         public = Path("web/public").resolve()
         if any(
             p and Path(p).resolve().is_relative_to(public) for p in (args.output, args.comment_out)
         ):
             raise ValueError(
-                "Workspace reports are private by default. Stage only the public sample with stage-public-sample."
+                "HTTP evaluation reports are private by default. Stage only the public sample with stage-public-sample."
             )
     if args.workspace_live and (not (args.dataset or args.question) or not args.workspace_id):
         raise ValueError(
@@ -439,6 +456,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         default_gates = Path(
             "configs/workspace_safety_gates.yaml"
             if dataset_path.name == SAFETY_DATASET.name
+            else "configs/harbordesk_v2_gates.yaml"
+            if dataset_path.name == FULL_V2_DATASET.name
             else "configs/harbordesk_gates.yaml"
             if dataset_path.name == FULL_DATASET.name
             else "configs/workspace_live_gates.yaml"
@@ -465,10 +484,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
         inline_questions=args.question,
         judge_limit=args.judge_limit,
         target_revision=args.target_revision or None,
+        observe_public_sample=args.observe_public_sample,
+        public_artifact=args.public_artifact,
         gate_profile=args.gate_profile,
         is_baseline=args.is_baseline,
         timeout=args.timeout,
     )
+    if args.public_artifact:
+        report = sanitized_public_report(report)
     if args.output:
         save_report_json(report, Path(args.output))
     if args.comment_out:
@@ -537,6 +560,11 @@ def _cmd_review_template(args: argparse.Namespace) -> int:
 
 def _cmd_build_snapshots(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
+    if args.include_live and data_dir.resolve().is_relative_to(Path("web/public").resolve()):
+        raise ValueError(
+            "Live snapshots are private by default. Choose a local reports directory "
+            "and stage only the canonical public sample with stage-public-sample."
+        )
     dataset = Path(args.dataset)
     default_gates, default_labels, default_config = _dataset_defaults(dataset)
     gates = Path(args.gates) if args.gates else default_gates
@@ -594,6 +622,10 @@ def _cmd_build_snapshots(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_postgres(args: argparse.Namespace) -> int:
+    if Path(args.data_dir).resolve().is_relative_to(Path("web/public").resolve()):
+        raise ValueError(
+            "Database exports are private by default; choose a local reports destination."
+        )
     dataset = Path(args.dataset)
     _, default_labels, _ = _dataset_defaults(dataset)
     reports = export_runs_from_postgres(
@@ -607,6 +639,74 @@ def _cmd_export_postgres(args: argparse.Namespace) -> int:
         return 0
     print(f"Exported {len(reports)} run(s) from PostgreSQL to {args.data_dir}")
     return 0
+
+
+def _cmd_verify_observability(args: argparse.Namespace) -> int:
+    from evalgate.observability import record_public_observability
+    from evalgate.store import migrate_public_observability_schema
+
+    if args.output and Path(args.output).resolve().is_relative_to(Path("web/public").resolve()):
+        raise ValueError(
+            "Historical verification artifacts must stay outside published dashboard assets."
+        )
+    source = load_report_json(Path(args.report))
+    if (
+        source is None
+        or source.adapter != "live_http"
+        or source.observability_replay
+        or not source.passed_gate
+        or not any(c.answer_provider and c.answer_model and not c.error for c in source.cases)
+    ):
+        raise ValueError(
+            "Verification requires a previously captured genuine, passing public live report."
+        )
+    sanitized_public_report(source)  # Validate exact known public corpus before any credential use.
+    print(f"Historical replay of {source.run_id}; no new LLM requests.")
+    migration = "not_requested"
+    if args.migrate_schema:
+        try:
+            migration = (
+                "applied"
+                if migrate_public_observability_schema(Path("sql/schema.sql"))
+                else "not_configured"
+            )
+        except Exception:
+            migration = "failed"
+            print("[evalgate] Additive PostgreSQL schema migration failed.", file=sys.stderr)
+    now = datetime.now(timezone.utc)
+    report = source.model_copy(
+        deep=True,
+        update={
+            "run_id": f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}",
+            "created_at": now.isoformat(),
+            "observability_replay": True,
+            "source_run_id": source.run_id,
+            "label": "Historical public smoke observability replay (no new inference)",
+            "langfuse_trace_url": None,
+            "observability": {},
+        },
+    )
+    record_public_observability(report)
+    safe = sanitized_public_report(report, allow_observability_replay=True)
+    if args.output:
+        save_report_json(safe, Path(args.output))
+    print(
+        json.dumps(
+            {
+                "verification_id": report.run_id,
+                "source_run_id": source.run_id,
+                "postgres_schema": migration,
+                "observability": report.observability,
+                "new_inference_calls": 0,
+            },
+            indent=2,
+        )
+    )
+    return (
+        0
+        if all(report.observability.get(key) == "verified" for key in ("postgres", "langfuse"))
+        else 1
+    )
 
 
 def _cmd_stage_public(args: argparse.Namespace) -> int:
@@ -646,6 +746,16 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--workspace-id", default="")
     p_run.add_argument("--target-url", default="")
     p_run.add_argument(
+        "--public-artifact",
+        action="store_true",
+        help="Sanitize output for public CI artifacts; only canonical public target/suite.",
+    )
+    p_run.add_argument(
+        "--observe-public-sample",
+        action="store_true",
+        help="Opt into configured external tracing/storage only for the exact public fictional sample.",
+    )
+    p_run.add_argument(
         "--target-revision",
         default="",
         help="Verify exact deployed public Git SHA before and after the run.",
@@ -674,6 +784,19 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--is-baseline", action="store_true")
     p_run.add_argument("--timeout", type=float, default=45.0)
     p_run.set_defaults(func=_cmd_run)
+
+    p_verify = sub.add_parser(
+        "verify-public-observability",
+        help="Verify configured services with one historical public report, no fresh inference",
+    )
+    p_verify.add_argument("--report", required=True)
+    p_verify.add_argument("--output", default="reports/observability-verification.json")
+    p_verify.add_argument(
+        "--migrate-schema",
+        action="store_true",
+        help="Apply bundled additive PostgreSQL schema only, when configured.",
+    )
+    p_verify.set_defaults(func=_cmd_verify_observability)
 
     p_stage = sub.add_parser(
         "stage-public-sample",
@@ -711,7 +834,7 @@ def main(argv: list[str] | None = None) -> int:
     p_snap.set_defaults(func=_cmd_build_snapshots)
 
     p_exp = sub.add_parser("export-postgres", help="Export real runs from Postgres to web JSON")
-    p_exp.add_argument("--data-dir", default="web/public/data")
+    p_exp.add_argument("--data-dir", default="reports/postgres-export")
     p_exp.add_argument("--dataset", default=str(DEFAULT_DATASET))
     p_exp.add_argument("--labels", default="")
     p_exp.add_argument("--limit", type=int, default=12)

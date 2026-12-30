@@ -14,14 +14,17 @@ from evalgate.metrics_code import load_dataset
 from evalgate.models import EvalCase, EvalRunReport
 from evalgate.store import save_report_json
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PUBLIC_TARGET = "https://agentic-rag-platform-zeta.vercel.app"
 SAMPLE_DATASET = Path("datasets/workspace_harbordesk_smoke.jsonl")
 SAFETY_DATASET = Path("datasets/workspace_harbordesk_safety.jsonl")
 FULL_DATASET = Path("datasets/golden_harbordesk_15.jsonl")
+FULL_V2_DATASET = Path("datasets/golden_harbordesk_v2_30.jsonl")
 PUBLIC_SUITES = (
     SAMPLE_DATASET,
     SAFETY_DATASET,
     FULL_DATASET,
+    FULL_V2_DATASET,
     Path("datasets/workspace_harbordesk_smoke_v1.jsonl"),
 )
 # Fingerprint of the normalized, shipped workspace adapter; not an arbitrary YAML path.
@@ -122,8 +125,12 @@ def sanitize_case(case, canonical):
 
 
 def canonical_suite(digest: str | None) -> tuple[Path, list[EvalCase]] | None:
+    if digest is None:
+        return None
     for path in PUBLIC_SUITES:
-        cases = load_dataset(path)
+        # Canonical datasets are fixed by the EvalGate checkout, never the
+        # caller's working directory. Keep the relative path as the suite ID.
+        cases = load_dataset(REPOSITORY_ROOT / path)
         if digest == dataset_digest(cases):
             return path, cases
     return None
@@ -134,15 +141,31 @@ def dataset_digest(cases: list[EvalCase]) -> str:
     return hashlib.sha256(content.encode()).hexdigest()
 
 
-def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
+def sanitized_public_report(
+    report: EvalRunReport, *, allow_observability_replay: bool = False
+) -> EvalRunReport:
+    if report.observability_replay and not allow_observability_replay:
+        raise ValueError("Historical observability replays cannot be published as evaluation runs.")
     suite = canonical_suite(report.dataset_digest)
     canonical = suite[1] if suite else []
+    live = (
+        report.adapter == "live_http"
+        and report.workspace_live_contract
+        and (report.target_url or "").rstrip("/") == PUBLIC_TARGET
+    )
+    offline = (
+        report.adapter == "offline_rag"
+        and not report.workspace_live_contract
+        and report.target_url is None
+        and not report.judge_enabled
+        and bool(re.fullmatch(r"[a-f0-9]{40}", report.target_revision or ""))
+        and suite is not None
+        and suite[0] in {FULL_DATASET, FULL_V2_DATASET}
+    )
     if not (
         suite is not None
-        and report.workspace_live_contract
-        and report.adapter == "live_http"
+        and (live or offline)
         and report.workspace_id == "sample"
-        and (report.target_url or "").rstrip("/") == PUBLIC_TARGET
         and report.dataset_digest == dataset_digest(canonical)
         and report.adapter_config_digest == PUBLIC_ADAPTER_DIGEST
         and [(c.case_id, c.question) for c in report.cases]
@@ -166,9 +189,22 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
                 ),
             }
         )
+    allowed_states = {
+        "not_requested",
+        "not_configured",
+        "failed",
+        "stored",
+        "verified",
+        "submitted_unconfirmed",
+        "blocked_by_public_guard",
+    }
     public = report.model_copy(
         update={
-            "label": "HarborDesk · live safety check"
+            "label": f"HarborDesk · full {len(canonical)}-case benchmark (offline RAG)"
+            if offline
+            else "HarborDesk · v2 30-case live benchmark"
+            if suite and suite[0] == FULL_V2_DATASET
+            else "HarborDesk · live safety check"
             if suite and suite[0] == SAFETY_DATASET
             else "HarborDesk · full 15-case live benchmark"
             if suite and suite[0] == FULL_DATASET
@@ -176,16 +212,28 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
             "langfuse_trace_url": None,
             "cases": public_cases,
             "worst_case": worst,
+            "observability": {
+                k: v
+                for k, v in report.observability.items()
+                if k in {"postgres", "langfuse"} and v in allowed_states
+            },
             "git_sha": None,
             "git_branch": None,
             "pr_number": None,
             "gate_results": [g.model_copy(update={"reason": ""}) for g in report.gate_results],
         }
     )
+    if public.observability_replay:
+        public.label = "Historical public smoke observability replay (no new inference)"
     if public.target_revision:
         if not re.fullmatch(r"[a-f0-9]{40}", public.target_revision):
             raise ValueError("Invalid recorded production revision.")
         public.label += f" · RAG {public.target_revision[:8]}"
+    return public
+
+
+def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
+    public = sanitized_public_report(report)
     filename = f"run_{public.run_id}.json"
     index_path = destination / "runs.json"
     index = json.loads(index_path.read_text()) if index_path.is_file() else []
@@ -207,13 +255,40 @@ def stage_public_sample(report: EvalRunReport, destination: Path) -> Path:
     summary.update(
         {
             name: getattr(public, name)
-            for name in ("run_id", "label", "adapter", "passed_gate", "created_at", "total_cases")
+            for name in (
+                "run_id",
+                "label",
+                "adapter",
+                "passed_gate",
+                "created_at",
+                "total_cases",
+                "dataset_name",
+                "target_revision",
+                "dataset_digest",
+                "workspace_live_contract",
+            )
         }
     )
     summary["file"] = f"./data/{filename}"
     destination.mkdir(parents=True, exist_ok=True)
-    save_report_json(public, destination / filename)
-    save_report_json(public, destination / "latest.json")
+    snapshot = destination / filename
+    if snapshot.is_file():
+        from evalgate.store import load_report_json
+
+        previous = load_report_json(snapshot)
+        if previous is None or previous.model_dump(mode="json") != public.model_dump(mode="json"):
+            raise ValueError("Cannot replace an immutable report with a different payload.")
+    else:
+        save_report_json(public, snapshot)
+    latest = destination / "latest.json"
+    if public.adapter == "live_http":
+        from evalgate.store import load_report_json
+
+        previous_latest = load_report_json(latest)
+        if previous_latest is None or public.created_at >= previous_latest.created_at:
+            save_report_json(public, latest)
     updated = [summary, *(row for row in index if row.get("run_id") != public.run_id)]
+    # History replay can arrive out of order; never promote old artifacts above a newer run.
+    updated.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     index_path.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n")
     return destination / filename

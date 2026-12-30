@@ -126,3 +126,26 @@ def test_full15_has_exact_matching_unreviewed_queue():
         tool for c in cases for tool in c.expected_tools
     }
     assert canonical_suite(dataset_digest(cases))[0] == path
+
+
+def test_canonical_suite_reads_bundled_dataset_outside_evalgate_cwd(monkeypatch, tmp_path):
+    from evalgate.public_sample import (
+        FULL_V2_DATASET,
+        REPOSITORY_ROOT,
+        canonical_suite,
+        dataset_digest,
+    )
+
+    canonical = load_dataset(REPOSITORY_ROOT / FULL_V2_DATASET)
+    # A caller's same-named file is not permitted to redefine canonical identity.
+    spoof = tmp_path / FULL_V2_DATASET
+    spoof.parent.mkdir()
+    first = canonical[0].model_copy(update={"question": "Unrelated fictional question?"})
+    spoof.write_text(first.model_dump_json(exclude_unset=True) + "\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = canonical_suite(dataset_digest(canonical))
+    assert result is not None
+    assert result[0] == FULL_V2_DATASET
+    assert dataset_digest(result[1]) == dataset_digest(canonical)
+    assert canonical_suite(dataset_digest(load_dataset(FULL_V2_DATASET))) is None

@@ -1,5 +1,5 @@
 name: EvalGate CI
-run-name: ${{ github.event.inputs.label || github.event.client_payload.label || github.workflow }}
+run-name: ${{ (github.event.inputs.rag_revision || github.event.client_payload.rag_revision) && format('RAG {0} · production {1}', github.event.inputs.rag_revision || github.event.client_payload.rag_revision, github.event.inputs.suite || 'smoke') || github.event.inputs.label || github.event.client_payload.label || github.workflow }}
 
 on:
   pull_request:
@@ -25,6 +25,7 @@ on:
         options:
           - smoke
           - full15
+          - full30
           - safety
       judge_provider:
         description: Optional model judge for HTTP runs
@@ -37,6 +38,10 @@ on:
           - groq
           - gemini
           - openrouter
+      force_repeat:
+        description: Explicitly rerun an already attempted revision-bound smoke
+        type: boolean
+        default: false
       rag_revision:
         description: Optional exact deployed RAG Git SHA for a revision-bound live run
         required: false
@@ -50,17 +55,19 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  actions: write
+  actions: read
 
 concurrency:
-  group: evalgate-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.event_name == 'repository_dispatch' || github.event.inputs.adapter == 'http') && 'evalgate-live-production' || format('evalgate-ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ !(github.event_name == 'repository_dispatch' || github.event.inputs.adapter == 'http') }}
 
 jobs:
   quality-gate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -77,21 +84,40 @@ jobs:
       - name: Run unit tests
         run: uv run --no-sync pytest -q
 
+      - name: Skip duplicate automatically requested smoke revisions
+        id: dedupe
+        if: github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ github.event.inputs.rag_revision || github.event.client_payload.rag_revision || '' }}
+          SUITE: ${{ github.event.inputs.suite || 'smoke' }}
+          FORCE_REPEAT: ${{ github.event.inputs.force_repeat || 'false' }}
+        run: |
+          set -euo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [[ "$SUITE" != smoke || "$FORCE_REPEAT" == true || ! "$REVISION" =~ ^[a-f0-9]{40}$ ]]; then exit 0; fi
+          label="RAG $REVISION · production smoke"
+          prior="$(gh api --paginate 'repos/getdownandcode/evalgate/actions/workflows/eval-gate.yml/runs?per_page=100' --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID) | .display_title")"
+          if grep -Fxq "$label" <<< "$prior"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Duplicate revision smoke skipped; manual force-repeat remains available."
+          fi
       - name: Run EvalGate quality gate
+        if: steps.dedupe.outputs.skip != 'true'
         id: evalgate
         env:
           EVAL_TARGET_URL: ${{ vars.EVAL_TARGET_URL || '' }}
           EVAL_WORKSPACE_ID: ${{ vars.EVAL_WORKSPACE_ID || 'sample' }}
           EVAL_JUDGE_PROVIDER: ${{ github.event.inputs.judge_provider || 'none' }}
           EVAL_JUDGE_MODEL: ${{ vars.EVAL_JUDGE_MODEL || 'gemini-2.5-flash' }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.GEMINI_API_KEY || '' }}
+          GROQ_API_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.GROQ_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.OPENROUTER_API_KEY || '' }}
           EVAL_JUDGE_API_BASE: ${{ vars.EVAL_JUDGE_API_BASE || '' }}
-          EVAL_JUDGE_API_KEY: ${{ secrets.EVAL_JUDGE_API_KEY }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
-          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          EVAL_JUDGE_API_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.EVAL_JUDGE_API_KEY || '' }}
+          DATABASE_URL: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.DATABASE_URL || '' }}
+          LANGFUSE_PUBLIC_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.LANGFUSE_PUBLIC_KEY || '' }}
+          LANGFUSE_SECRET_KEY: ${{ github.repository == 'getdownandcode/evalgate' && github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.adapter == 'http')) && secrets.LANGFUSE_SECRET_KEY || '' }}
           LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL || vars.LANGFUSE_HOST || 'https://jp.cloud.langfuse.com' }}
           GITHUB_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           GITHUB_PR_TITLE: ${{ github.event.pull_request.title || '' }}
@@ -130,6 +156,11 @@ jobs:
           mkdir -p reports
           EXTRA_ARGS=()
           if [ "$ADAPTER" = "http" ]; then
+            if [ "$GITHUB_REPOSITORY" != "getdownandcode/evalgate" ] || [ "$GITHUB_REF" != "refs/heads/main" ] || { [ "$GITHUB_EVENT_NAME" != "repository_dispatch" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; }; then
+              echo "Live CI runs require an explicit dispatch on the trusted main branch." >&2
+              echo "exit_code=2" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [ -n "$TARGET_REVISION" ] && [ -z "$EVAL_TARGET_URL" ]; then
               EVAL_TARGET_URL=https://agentic-rag-platform-zeta.vercel.app
               export EVAL_TARGET_URL
@@ -146,10 +177,11 @@ jobs:
             fi
             case "${INPUT_SUITE:-smoke}" in
               full15) DATASET=datasets/golden_harbordesk_15.jsonl ;;
+              full30) DATASET=datasets/golden_harbordesk_v2_30.jsonl ;;
               safety) DATASET=datasets/workspace_harbordesk_safety.jsonl ;;
               *) DATASET=datasets/workspace_harbordesk_smoke.jsonl ;;
             esac
-            EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset "$DATASET")
+            EXTRA_ARGS+=(--workspace-live --workspace-id sample --dataset "$DATASET" --public-artifact --observe-public-sample)
             if [ -n "$TARGET_REVISION" ]; then
               EXTRA_ARGS+=(--target-revision "$TARGET_REVISION")
             fi
@@ -158,13 +190,17 @@ jobs:
               EXTRA_ARGS+=(--baseline web/public/data/live_baseline.json)
             fi
           else
+            # Offline/mock CI is never a provider or observability run.
             export DATABASE_URL= LANGFUSE_PUBLIC_KEY= LANGFUSE_SECRET_KEY=
+            export GEMINI_API_KEY= GROQ_API_KEY= OPENROUTER_API_KEY= EVAL_JUDGE_API_KEY=
+            EXTRA_ARGS+=(--judge-provider none)
             case "${INPUT_SUITE:-full15}" in
               safety) EXTRA_ARGS+=(--dataset datasets/workspace_harbordesk_safety.jsonl --gates configs/workspace_safety_gates.yaml) ;;
+              full30) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v2_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
               *) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_15.jsonl) ;;
             esac
             EXTRA_ARGS+=(--gate-profile ci)
-            if [ "${INPUT_SUITE:-full15}" != "safety" ]; then
+            if [ "${INPUT_SUITE:-full15}" != "safety" ] && [ "${INPUT_SUITE:-full15}" != "full30" ]; then
               EXTRA_ARGS+=(--baseline web/public/data/full15_baseline.json)
             fi
           fi
@@ -214,29 +250,27 @@ jobs:
               });
             }
 
-      - name: Upload eval report artifact
-        if: always()
+      - name: Upload offline eval report artifact
+        if: always() && steps.evalgate.outputs.adapter != '' && steps.evalgate.outputs.adapter != 'http' && steps.dedupe.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: evalgate-report
+          name: evalgate-report-${{ github.run_attempt }}
           path: reports/
 
-      - name: Refresh GitHub Pages after live eval
-        if: always() && steps.evalgate.outputs.adapter == 'http' && steps.evalgate.outputs.exit_code != '2'
-        uses: actions/github-script@v7
+      - name: Upload canonical public sample only
+        if: always() && steps.evalgate.outputs.adapter == 'http' && steps.evalgate.outputs.exit_code != '2' && hashFiles('reports/eval-report.json') != ''
+        uses: actions/upload-artifact@v4
         with:
-          script: |
-            await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'deploy-pages.yml',
-              ref: 'main',
-              inputs: { sample_eval_run: String(context.runId) },
-            });
+          name: evalgate-public-sample-${{ github.run_attempt }}
+          path: reports/eval-report.json
+          if-no-files-found: error
 
       - name: Enforce quality gate verdict
+        if: steps.dedupe.outputs.skip != 'true'
+        env:
+          EVAL_EXIT_CODE: ${{ steps.evalgate.outputs.exit_code }}
         run: |
-          if [ "${{ steps.evalgate.outputs.exit_code }}" != "0" ]; then
+          if [ "$EVAL_EXIT_CODE" != "0" ]; then
             echo "EvalGate BLOCKED this change. See the gate summary above."
             exit 1
           fi

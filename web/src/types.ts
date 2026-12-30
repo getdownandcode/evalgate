@@ -62,6 +62,7 @@ export interface CaseRunResult {
   answer: string;
   answer_model: string | null;
   answer_provider?: string | null;
+  answer_mode?: string | null;
   grading_scope?: string | null;
   expected_pages: Array<SourceLocation & { pages: number[] }>;
   retrieved_pages: SourceLocation[];
@@ -71,6 +72,9 @@ export interface CaseRunResult {
   failure_reasons: string[];
   latency_ms: number;
   tokens_total: number;
+  tokens_input?: number | null;
+  tokens_output?: number | null;
+  cost_reported?: boolean;
   cost_usd: number;
   usage_estimated: boolean;
   langfuse_trace_url: string | null;
@@ -150,6 +154,10 @@ export interface EvalRunReport {
   is_baseline: boolean;
   dataset_name: string;
   workspace_live_contract?: boolean;
+  workspace_id?: string | null;
+  dataset_digest?: string | null;
+  target_revision?: string | null;
+  observability?: Record<string, string>;
   total_cases: number;
   passed_gate: boolean;
   judge_enabled: boolean;
@@ -165,6 +173,10 @@ export interface EvalRunReport {
 
 export interface RunIndexEntry {
   run_id: string;
+  dataset_name?: string;
+  dataset_digest?: string | null;
+  target_revision?: string | null;
+  workspace_live_contract?: boolean;
   label: string;
   adapter: string;
   passed_gate: boolean;

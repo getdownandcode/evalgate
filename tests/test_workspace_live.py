@@ -29,6 +29,7 @@ from evalgate.workspace_checks import score_live_contract
 )
 def test_independent_corpora_through_http(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     workspace: str,
     filename: str,
     question: str,
@@ -36,6 +37,17 @@ def test_independent_corpora_through_http(
     provider: str,
     model: str,
 ) -> None:
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    ):
+        monkeypatch.delenv(name, raising=False)
     calls: list[str] = []
 
     class Target(BaseHTTPRequestHandler):

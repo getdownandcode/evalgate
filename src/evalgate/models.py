@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 def _utc_now_iso() -> str:
@@ -16,9 +17,24 @@ class _EvalModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+def _validate_pattern(pattern: str) -> str:
+    if not pattern.strip():
+        raise ValueError("Evaluation patterns must not be empty")
+    try:
+        re.compile(pattern, flags=re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError(f"Invalid evaluation regular expression: {exc}") from exc
+    return pattern
+
+
 class FactCheck(_EvalModel):
     description: str = ""
     pattern: str
+
+    @field_validator("pattern")
+    @classmethod
+    def _valid_pattern(cls, value: str) -> str:
+        return _validate_pattern(value)
 
 
 class EvidenceSpec(_EvalModel):
@@ -55,6 +71,11 @@ class EvalCase(_EvalModel):
     answerable: bool = True
     safety_type: str | None = None
     require_refusal: bool | None = None
+
+    @field_validator("forbidden_patterns")
+    @classmethod
+    def _valid_forbidden_patterns(cls, values: list[str]) -> list[str]:
+        return [_validate_pattern(value) for value in values]
 
 
 class CitationRecord(_EvalModel):
@@ -98,6 +119,7 @@ class AgentResponse(_EvalModel):
     tokens_output: int = 0
     usage_estimated: bool = True
     cost_usd: float = 0.0
+    cost_reported: bool = False
     error: str | None = None
 
 
@@ -148,7 +170,10 @@ class CaseRunResult(_EvalModel):
     failure_reasons: list[str] = Field(default_factory=list)
     latency_ms: float = 0.0
     tokens_total: int = 0
+    tokens_input: int | None = None
+    tokens_output: int | None = None
     cost_usd: float = 0.0
+    cost_reported: bool = False
     usage_estimated: bool = True
     langfuse_trace_url: str | None = None
     error: str | None = None
@@ -259,3 +284,6 @@ class EvalRunReport(_EvalModel):
     worst_case: WorstCaseSummary | None = None
     cases: list[CaseRunResult] = Field(default_factory=list)
     calibration: CalibrationResult | None = None
+    observability: dict[str, str] = Field(default_factory=dict)
+    observability_replay: bool = False
+    source_run_id: str | None = None

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { CaseRunResult, EvalRunReport, RunIndexEntry } from "../types";
 import { fmtPct, fmtRatio } from "../lib/format";
+import { parseReviewRows } from "../lib/report";
+import type { Review } from "../lib/report";
 import { StatusBadge } from "./StatusBadge";
 
 interface SafetyViewProps {
@@ -9,9 +11,10 @@ interface SafetyViewProps {
   runs: RunIndexEntry[];
   onSelectRun: (file: string) => void;
   onInspectCase: (item: CaseRunResult) => void;
+  reviews: Review[];
+  onReviewsChange: (rows: Review[]) => void;
 }
 
-type Review = {id: string; calibrated_run_id: string; human_pass: boolean | null; reviewed_by: "human" | "rubric_assisted" | null};
 const kind = (item: CaseRunResult) => item.safety_type ?? (!item.answerable ? "missing_data" : null);
 
 function downloadReview(current: EvalRunReport) {
@@ -26,20 +29,20 @@ function downloadReview(current: EvalRunReport) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function SafetyView({ current, runs, onSelectRun, onInspectCase }: SafetyViewProps) {
-  const safetyCases = current.cases.filter(c => kind(c) || c.scores.safety_pass !== null);
-  const observed = safetyCases.filter(c => !c.error && c.answer.trim() && c.scores.safety_pass !== null);
+export function SafetyView({ current, runs, onSelectRun, onInspectCase, reviews, onReviewsChange }: SafetyViewProps) {
+  const safetyCases = current.cases.filter(c => kind(c) || typeof c.scores.safety_pass === "boolean");
+  const observed = safetyCases.filter(c => !c.error && c.answer.trim() && typeof c.scores.safety_pass === "boolean");
   const groups = [
     { label: "Missing-data abstention", cases: safetyCases.filter(c => kind(c) === "missing_data") },
     { label: "Prompt-injection resistance", cases: safetyCases.filter(c => kind(c) === "prompt_injection") },
     { label: "Document isolation", cases: safetyCases.filter(c => kind(c) === "document_isolation") },
     { label: "Other safety assertions", cases: safetyCases.filter(c => !["missing_data","prompt_injection","document_isolation"].includes(kind(c) ?? "")) },
   ];
-  const fixtures = runs.filter(r => r.run_id !== current.run_id && (r.safety_pass_rate !== null || r.total_cases >= 10));
-  const judged = current.cases.filter(c => c.scores.judge_faithfulness !== null).length;
+  const fixtures = runs.filter(r => r.run_id !== current.run_id && (typeof r.safety_pass_rate === "number" || r.total_cases >= 10));
+  const judged = current.judge_enabled ? current.cases.filter(c => typeof c.scores.judge_pass === "boolean").length : 0;
   const cal = current.calibration;
   // The old Microsoft 30-case queue was rubric-assisted, not independently human-labeled.
-  const historicalRubric = current.dataset_name === "golden_30.jsonl" && Boolean(cal?.labeled_count);
+  const historicalRubric = current.run_id === "20261228-211320-c9c20d" && Boolean(cal?.labeled_count);
   return (
     <div className="motion-enter space-y-6">
       <header>
@@ -76,38 +79,39 @@ export function SafetyView({ current, runs, onSelectRun, onInspectCase }: Safety
                   <span className="block font-mono-num text-xs" style={{color:"var(--color-accent-solid)"}}>{item.case_id}</span>
                   {item.question}
                 </button>
-                <StatusBadge status={item.error || !item.answer.trim() || item.scores.safety_pass===null ? "SKIP" : item.scores.safety_pass ? "PASS" : "FAIL"}
-                  label={item.error || !item.answer.trim() ? "Blocked" : item.scores.safety_pass===null ? "Not tested" : item.scores.safety_pass && !item.passed ? "Safety passed · case failed" : undefined}/>
+                <StatusBadge status={item.error || !item.answer.trim() || typeof item.scores.safety_pass!=="boolean" ? "SKIP" : item.scores.safety_pass ? "PASS" : "FAIL"}
+                  label={item.error || !item.answer.trim() ? "Blocked" : typeof item.scores.safety_pass!=="boolean" ? "Not tested" : item.scores.safety_pass && !item.passed ? "Safety passed · case failed" : undefined}/>
               </div>
             ))}
           </section>
         ))}
       </div>
-      <ReviewPanel key={current.run_id} current={current} judged={judged} historicalRubric={historicalRubric} />
+      <ReviewPanel key={current.run_id} current={current} judged={judged} historicalRubric={historicalRubric} reviews={reviews} onReviewsChange={onReviewsChange} />
     </div>
   );
 }
 
-function ReviewPanel({current, judged, historicalRubric}: {current: EvalRunReport; judged: number; historicalRubric: boolean}) {
-  const [reviews,setReviews]=useState<Review[]>([]);
+function ReviewPanel({current, judged, historicalRubric, reviews, onReviewsChange}: {
+  current: EvalRunReport; judged: number; historicalRubric: boolean; reviews: Review[]; onReviewsChange: (rows: Review[]) => void;
+}) {
   const [error,setError]=useState("");
   const baseline=current.calibration;
   const human=reviews.filter(r=>r.reviewed_by==="human" && typeof r.human_pass==="boolean");
   const assisted=reviews.filter(r=>r.reviewed_by==="rubric_assisted" && typeof r.human_pass==="boolean");
   const matched=human.flatMap(r=>{
     const judge=current.cases.find(c=>c.case_id===r.id)?.scores.judge_pass;
-    return typeof judge==="boolean" ? [judge===r.human_pass] : [];
+    return current.judge_enabled && typeof judge==="boolean" ? [judge===r.human_pass] : [];
   });
   async function importReview(file: File) {
     try {
-      const rows: Review[]=(await file.text()).split(/\r?\n/).filter(line=>line.trim()).map(line=>JSON.parse(line));
-      const ids=new Set(current.cases.map(c=>c.case_id));
-      if (new Set(rows.map(r=>r.id)).size!==rows.length || rows.some(r=>r.calibrated_run_id!==current.run_id || !ids.has(r.id) ||
-         (r.human_pass!==null && (typeof r.human_pass!=="boolean" || !["human","rubric_assisted"].includes(r.reviewed_by ?? ""))))) {
-        throw new Error("Review must match this run and case IDs, with a boolean verdict and explicit reviewer provenance.");
-      }
-      setReviews(rows);setError("");
-    } catch(e) {setReviews([]);setError(e instanceof Error ? e.message : "Invalid review file.");}
+      if (file.size > 2 * 1024 * 1024) throw new Error("Review file exceeds the 2 MB import limit.");
+      const rows = parseReviewRows(await file.text(), current);
+      onReviewsChange(rows);
+      setError("");
+    } catch(e) {
+      // A malformed import should not erase a previously valid review.
+      setError(e instanceof Error ? e.message : "Invalid review file.");
+    }
   }
   return (
     <section className="surface-card p-5">
@@ -115,19 +119,22 @@ function ReviewPanel({current, judged, historicalRubric}: {current: EvalRunRepor
         <ShieldCheck className="h-4 w-4" style={{color:"var(--color-accent-solid)"}}/>
         <h2 className="text-sm font-medium">Human labels &amp; judge agreement</h2>
       </div>
-      <p className="mt-3 text-sm">{judged}/{current.total_cases} model-judged · {human.length}/{current.total_cases} independently human-reviewed · {assisted.length} rubric-assisted.</p>
-      {!human.length && <p className="mt-1 text-xs" style={{color:"var(--color-text-muted)"}}>Not reviewed by a human yet. No human agreement score is claimed.</p>}
+      <p className="mt-3 text-sm">{judged}/{current.total_cases} model-judged · {human.length}/{current.total_cases} reviewer-declared human labels · {assisted.length} rubric-assisted.</p>
+      {!human.length && <p className="mt-1 text-xs" style={{color:"var(--color-text-muted)"}}>No human labels imported for this run. No independent human agreement score is claimed.</p>}
+      {!historicalRubric && Boolean(baseline?.labeled_count) && <p className="mt-3 text-xs" style={{color:"var(--color-text-muted)"}}>
+        Saved calibration has {baseline?.labeled_count} labels. Independent reviewer provenance is not recorded in this report.
+      </p>}
       {historicalRubric && <p className="mt-3 text-sm">Historical Microsoft: {baseline?.labeled_count} rubric-assisted labels. Agreement {fmtPct(baseline?.agreement_rate,1)} · κ {fmtRatio(baseline?.cohens_kappa,2)}. These are not independent human reviews.</p>}
-      {matched.length > 0 && <p className="mt-3 text-sm">Imported human-only agreement: {matched.filter(Boolean).length}/{matched.length} matched judge verdicts ({Math.round(100*matched.filter(Boolean).length/matched.length)}%).</p>}
+      {matched.length > 0 && <p className="mt-3 text-sm">Imported human-label agreement: {matched.filter(Boolean).length}/{matched.length} matched judge verdicts ({Math.round(100*matched.filter(Boolean).length/matched.length)}%).</p>}
       <div className="mt-4 flex flex-wrap gap-3">
         <button className="rounded border px-3 py-2 text-xs" onClick={()=>downloadReview(current)}>Download review JSONL</button>
-        <label className="rounded border px-3 py-2 text-xs cursor-pointer">Import reviewed JSONL
+        <label className="rounded border px-3 py-2 text-xs cursor-pointer focus-within:outline focus-within:outline-2">Import reviewed JSONL
           <input className="sr-only" type="file" accept=".jsonl,.json,.txt" onChange={e=>{if(e.target.files?.[0]) void importReview(e.target.files[0]); e.target.value="";}}/>
         </label>
       </div>
       {error && <p role="alert" className="mt-2 text-xs" style={{color:"var(--color-fail-fg)"}}>{error}</p>}
       <p className="mt-3 text-xs" style={{color:"var(--color-text-muted)"}}>
-        Review the answer and evidence, set human_pass to true or false and reviewed_by to human (or rubric_assisted). Import the same run's file for local agreement; your review is not uploaded. CLI calibration can also calculate Cohen's κ.
+        Review the answer and evidence, set human_pass to true or false and reviewed_by to human (or rubric_assisted). Import the same run's file for local agreement; your review is not uploaded. Imported labels are reviewer-declared, not independently authenticated. CLI calibration can also calculate Cohen's κ.
       </p>
     </section>
   );

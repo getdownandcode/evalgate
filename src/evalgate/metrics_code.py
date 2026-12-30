@@ -101,7 +101,7 @@ def _expected_pages(case: EvalCase) -> list[_EvidenceEntry]:
 
 
 def _retrieved_pages(resp: AgentResponse) -> tuple[list[_EvidenceEntry], str]:
-    if resp.retrieved_pages:
+    if resp.retrieval_observed or resp.retrieved_pages:
         entries: list[_EvidenceEntry] = []
         for raw in resp.retrieved_pages:
             page = _to_int(raw.get("page"))
@@ -112,11 +112,11 @@ def _retrieved_pages(resp: AgentResponse) -> tuple[list[_EvidenceEntry], str]:
             entries.append((str(company) if company is not None else None, year, page))
         return entries, "retrieved_pages"
     entries = []
-    seen: set[tuple[int | None, int]] = set()
+    seen: set[_EvidenceEntry] = set()
     for citation in resp.citations:
         if citation.page is None:
             continue
-        key = (citation.year, citation.page)
+        key = (citation.company, citation.year, citation.page)
         if key in seen:
             continue
         seen.add(key)
@@ -129,13 +129,13 @@ def _to_int(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
+    if isinstance(value, (float, str)):
         try:
-            return int(float(value.strip()))
-        except ValueError:
+            number = float(value)
+        except (ValueError, OverflowError):
             return None
+        if math.isfinite(number) and number.is_integer():
+            return int(number)
     return None
 
 
@@ -144,10 +144,10 @@ def _entry_matches(expected: _EvidenceEntry, candidate: _EvidenceEntry) -> bool:
     cand_company, cand_year, cand_page = candidate
     if exp_page != cand_page:
         return False
-    if exp_year is not None and cand_year is not None and exp_year != cand_year:
+    if exp_year is not None and exp_year != cand_year:
         return False
-    if exp_company and cand_company:
-        return exp_company.strip().lower() == cand_company.strip().lower()
+    if exp_company:
+        return bool(cand_company and exp_company.strip().lower() == cand_company.strip().lower())
     return True
 
 
@@ -203,7 +203,7 @@ def _citation_accuracy(
         if citation is None or citation.page is None:
             continue
         candidate: _EvidenceEntry = (
-            citation.company or case.company,
+            citation.company,
             citation.year,
             citation.page,
         )
@@ -212,10 +212,23 @@ def _citation_accuracy(
     return matched / len(markers)
 
 
-def _section_name(section: Any) -> str:
-    heading = str(section or "").rsplit(" > ", 1)[-1]
-    normalized = " ".join(heading.split()).casefold()
-    return re.sub(r"^\d+(?:\.\d+)*[.)]?\s+", "", normalized)
+def _section_path(section: Any) -> tuple[str, ...]:
+    """Normalize heading numbers/spacing while preserving the hierarchy."""
+    if not isinstance(section, str):
+        return ()
+    return tuple(
+        re.sub(r"^\d+(?:\.\d+)*[.)]?\s+", "", " ".join(part.split()).casefold())
+        for part in re.split(r"\s*>\s*", section)
+        if part.strip()
+    )
+
+
+def _section_matches(expected: str, candidate: Any) -> bool:
+    wanted = _section_path(expected)
+    actual = _section_path(candidate)
+    # Legacy single-heading labels still match the leaf. A qualified label must
+    # match its complete named path, even if the parser includes extra ancestors.
+    return bool(wanted) and actual[-len(wanted) :] == wanted
 
 
 def source_matches(expected: EvidenceSpec, candidate: dict[str, Any]) -> bool:
@@ -224,7 +237,7 @@ def source_matches(expected: EvidenceSpec, candidate: dict[str, Any]) -> bool:
     if expected.page is not None and expected.page != _to_int(candidate.get("page")):
         return False
     if expected.section:
-        if _section_name(candidate.get("section")) != _section_name(expected.section):
+        if not _section_matches(expected.section, candidate.get("section")):
             return False
     for field in ("row_start", "row_end"):
         bound = getattr(expected, field)
@@ -306,6 +319,8 @@ def _score_document_sources(
 
 
 def _value_matches(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
     if isinstance(actual, str) and isinstance(expected, str):
         return actual.strip().lower() == expected.strip().lower()
     if actual == expected:
@@ -319,6 +334,41 @@ def _value_matches(actual: Any, expected: Any) -> bool:
     return False
 
 
+def _filters_match(actual: Any, expected: Any) -> bool:
+    """Require exactly the declared filter multiset; extra filters change the answer scope."""
+    if (
+        not isinstance(actual, list)
+        or not isinstance(expected, list)
+        or len(actual) != len(expected)
+    ):
+        return False
+
+    def equivalent(left: Any, right: Any) -> bool:
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            return False
+        # The table engine's documented default operation is equality.
+        left = {"op": "eq", **left}
+        right = {"op": "eq", **right}
+        return left.keys() == right.keys() and all(
+            _value_matches(left[key], right[key]) for key in left
+        )
+
+    remaining = list(actual)
+    for requested in expected:
+        match = next(
+            (
+                index
+                for index, candidate in enumerate(remaining)
+                if equivalent(candidate, requested)
+            ),
+            None,
+        )
+        if match is None:
+            return False
+        remaining.pop(match)
+    return True
+
+
 def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
     for key, expected_value in expected.items():
         if key in actual:
@@ -329,7 +379,12 @@ def _args_match(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
             candidate = actual["year"]
         else:
             return False
-        if not _value_matches(candidate, expected_value):
+        matches = (
+            _filters_match(candidate, expected_value)
+            if key == "filters"
+            else _value_matches(candidate, expected_value)
+        )
+        if not matches:
             return False
     return True
 
@@ -421,20 +476,27 @@ def score_case(
 
     expected_tools = list(case.expected_tools)
     tool_alternatives = [list(opt) for opt in case.expected_tool_alternatives if opt]
-    got_tool_names = [tool.name for tool in resp.tools if not document_case or tool.status == "ok"]
+    successful_tools = [tool for tool in resp.tools if tool.status == "ok"]
+    got_tool_names = [tool.name for tool in successful_tools]
+    eligible_names: set[str] | None = None
     if tool_alternatives:
-        right_tool: bool | None = any(
-            all(name in got_tool_names for name in opt) for opt in tool_alternatives
-        )
+        satisfied = [
+            opt for opt in tool_alternatives if all(name in got_tool_names for name in opt)
+        ]
+        right_tool: bool | None = bool(satisfied)
+        eligible_names = {name for opt in satisfied for name in opt}
     elif expected_tools:
         right_tool = all(name in got_tool_names for name in expected_tools)
+        eligible_names = set(expected_tools)
     else:
         right_tool = None
+    # The actual successful tool that satisfies routing must also supply the
+    # required arguments; an unrelated trace cannot authenticate a wrong call.
     if case.expected_args:
         right_args: bool | None = any(
             _args_match(tool.input, case.expected_args)
-            for tool in resp.tools
-            if not document_case or tool.status == "ok"
+            for tool in successful_tools
+            if eligible_names is None or tool.name in eligible_names
         )
     else:
         right_args = None

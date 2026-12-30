@@ -3,14 +3,17 @@ import { Clock, ExternalLink, Wrench, X } from "lucide-react";
 import type { CaseRunResult, SourceLocation } from "../types";
 import { formatCategoryLabel, fmtLatency, fmtRatio, fmtUsd } from "../lib/format";
 import { StatusBadge } from "./StatusBadge";
+import { safeReportUrl } from "../lib/report";
 
 interface CaseDrawerProps {
   item: CaseRunResult | null;
+  targetUrl?: string | null;
   onClose: () => void;
 }
 
-export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
+export function CaseDrawer({ item, targetUrl, onClose }: CaseDrawerProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -18,26 +21,42 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+      if (event.key !== "Tab" || !panelRef.current) return;
+      const panel = panelRef.current;
+      const focusable = [...panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]'
+      )].filter(el=>el.getClientRects().length>0);
+      const first = focusable[0], last = focusable.at(-1);
+      if (!first || !last) { event.preventDefault(); closeRef.current?.focus(); return; }
+      if (event.shiftKey && (document.activeElement===first || !panel.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement===last || !panel.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      previousFocusRef.current?.focus();
+      document.body.style.overflow = previousOverflow;
+      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus();
     };
   }, [item, onClose]);
 
   if (!item) return null;
 
   const expectedSources = item.expected_pages.flatMap((spec) =>
-    spec.pages.length ? spec.pages.map((page) => describeSource({ ...spec, page })) : [describeSource(spec)],
+    spec.pages?.length ? spec.pages.map((page) => describeSource({ ...spec, page })) : [describeSource(spec)],
   );
   const retrievedSources = item.retrieved_pages.map(describeSource);
   const citationProxy = item.scores.retrieval_source === "citation_proxy";
   const legacyProxy = item.scores.retrieval_source === "citations_fallback";
   const retrievalUnavailable = item.scores.retrieval_source === "unavailable" || citationProxy;
   const retrievalLabel = legacyProxy ? "Citation-derived sources" : "Ranked retrieved sources";
+  const traceUrl = safeReportUrl(item.langfuse_trace_url);
 
   return (
     <div
@@ -53,6 +72,7 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
       />
 
       <div
+        ref={panelRef}
         className="drawer-overlay motion-drawer relative z-10 flex h-full w-full max-w-2xl flex-col overflow-y-auto border-s p-6"
         style={{
           backgroundColor: "var(--color-bg-surface)",
@@ -75,9 +95,9 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                   {item.grading_scope === "contract only" ? "Contract only · correctness not scored" : "Contract + supplied labels"}
                 </span>
               )}
-              {item.langfuse_trace_url && (
+              {traceUrl && (
                 <a
-                  href={item.langfuse_trace_url}
+                  href={traceUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
@@ -118,7 +138,7 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
           <StatTile label={citationProxy || legacyProxy ? "Citation proxy Recall@5" : "Recall@5"} value={fmtRatio(citationProxy ? item.scores.citation_recall_at_5 : item.scores.recall_at_5, 2)} />
           <StatTile label={citationProxy || legacyProxy ? "Citation proxy MRR@5" : "MRR@5"} value={fmtRatio(citationProxy ? item.scores.citation_mrr : item.scores.mrr, 2)} />
           <StatTile label="Latency" value={fmtLatency(item.latency_ms)} />
-          <StatTile label={item.usage_estimated ? "Est. cost" : "Cost"} value={fmtUsd(item.cost_usd)} />
+          <StatTile label={item.cost_reported === true ? "Reported cost" : "Est. cost"} value={fmtUsd(item.cost_usd)} />
         </div>
 
         {item.failure_reasons.length > 0 && (
@@ -152,9 +172,16 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
               ) : (
                 item.answer || "No answer returned."
               )}
-              {item.answer_model && (
+              {item.answer_mode === "extractive" || item.answer_provider === "extractive" ? (
+                <p className="mt-2 text-xs" style={{color:"var(--color-warn-fg)"}}>Local source fallback · no AI model generated this answer.</p>
+              ) : item.answer_model ? (
                 <p className="mt-2 font-mono-num text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  Model: {item.answer_provider ? item.answer_provider + " / " : ""}{item.answer_model}
+                  Model: {item.answer_provider ? item.answer_provider + " / " : "provider not reported / "}{item.answer_model}
+                </p>
+              ) : !item.error && <p className="mt-2 text-xs">Answer model not reported.</p>}
+              {typeof item.tokens_input === "number" && typeof item.tokens_output === "number" && (
+                <p className="mt-1 font-mono-num text-xs" style={{color:"var(--color-text-muted)"}}>
+                  {item.usage_estimated ? "Estimated" : "Reported"} tokens: {item.tokens_input} input + {item.tokens_output} output
                 </p>
               )}
             </div>
@@ -265,9 +292,9 @@ export function CaseDrawer({ item, onClose }: CaseDrawerProps) {
                       <span className="text-xs font-medium" style={{ color: "var(--color-text-primary)" }}>
                         [{cit.id}] {cit.title || cit.kind}
                       </span>
-                      {cit.url ? (
+                      {safeReportUrl(cit.url,targetUrl) ? (
                         <a
-                          href={cit.url}
+                          href={safeReportUrl(cit.url,targetUrl) ?? undefined}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"

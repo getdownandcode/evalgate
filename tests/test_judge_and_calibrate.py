@@ -22,7 +22,7 @@ def _case_and_response() -> tuple[EvalCase, AgentResponse]:
 def test_parse_judge_json_valid() -> None:
     raw = json.dumps(
         {
-            "correctness": 1.2,
+            "correctness": 1.0,
             "faithfulness": 0.85,
             "citation_support": 0.4,
             "pass": False,
@@ -39,8 +39,8 @@ def test_parse_judge_json_valid() -> None:
 
     defaulted = parse_judge_json('{"correctness": 0.9, "faithfulness": 0.85}')
     assert defaulted is not None
-    assert defaulted["citation_support"] == 0.85
-    assert defaulted["pass"] is True
+    assert defaulted["citation_support"] is None
+    assert defaulted["pass"] is None
     assert defaulted["reason"] == ""
 
 
@@ -55,7 +55,7 @@ def test_parse_judge_json_fenced() -> None:
     assert parsed is not None
     assert parsed["correctness"] == 0.6
     assert parsed["faithfulness"] == 0.75
-    assert parsed["pass"] is False
+    assert parsed["pass"] is None
     assert parsed["reason"] == "ok"
 
 

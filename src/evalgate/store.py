@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 from pathlib import Path
 
 from evalgate.calibrate import compute_calibration, load_human_labels_with_run_id
@@ -23,7 +25,18 @@ from evalgate.models import (
 def save_report_json(report: EvalRunReport, path: Path) -> None:
     """Write an EvalRunReport JSON file, creating parent directories if needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    # An interrupted write must not corrupt an already published report.
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as handle:
+            temp_path = Path(handle.name)
+            handle.write(report.model_dump_json(indent=2))
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def load_report_json(path: Path) -> EvalRunReport | None:
@@ -40,7 +53,7 @@ def save_to_postgres(report: EvalRunReport, database_url: str | None = None) -> 
         return False
     import psycopg
 
-    with psycopg.connect(url) as conn:
+    with psycopg.connect(url, connect_timeout=8) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -48,14 +61,15 @@ def save_to_postgres(report: EvalRunReport, database_url: str | None = None) -> 
                     run_id, label, adapter, target_url, git_sha, git_branch, pr_number,
                     is_baseline, dataset_name, total_cases, passed_gate, judge_enabled,
                     judge_model, langfuse_trace_url, metrics_json, gate_results_json,
-                    worst_case_json, created_at
+                    worst_case_json, created_at, report_json
                 ) VALUES (
                     %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
                     %s, %s, %s::jsonb, %s::jsonb,
-                    %s::jsonb, %s
+                    %s::jsonb, %s, %s::jsonb
                 )
                 ON CONFLICT (run_id) DO NOTHING
+                RETURNING run_id
                 """,
                 (
                     report.run_id,
@@ -76,8 +90,21 @@ def save_to_postgres(report: EvalRunReport, database_url: str | None = None) -> 
                     json.dumps([g.model_dump() for g in report.gate_results]),
                     report.worst_case.model_dump_json() if report.worst_case else None,
                     report.created_at,
+                    report.model_dump_json(),
                 ),
             )
+            if cur.fetchone() is None:
+                # The run row is the transaction's idempotency key. If another
+                # writer won it, don't append a second set of case rows.
+                cur.execute("SELECT report_json FROM eval_runs WHERE run_id = %s", (report.run_id,))
+                existing = cur.fetchone()
+                if not existing or existing[0] is None:
+                    raise ValueError("Cannot overwrite an existing legacy report ID.")
+                if EvalRunReport.model_validate(existing[0]).model_dump(
+                    mode="json"
+                ) != report.model_dump(mode="json"):
+                    raise ValueError("Existing run ID has a different report.")
+                return True
             for case in report.cases:
                 cur.execute(
                     """
@@ -123,6 +150,36 @@ def save_to_postgres(report: EvalRunReport, database_url: str | None = None) -> 
     return True
 
 
+def read_report_from_postgres(run_id: str, database_url: str | None = None) -> EvalRunReport | None:
+    url = (database_url or os.getenv("DATABASE_URL", "")).strip()
+    if not url:
+        return None
+    import psycopg
+
+    with psycopg.connect(url, connect_timeout=8) as conn:
+        row = conn.execute(
+            "SELECT report_json FROM eval_runs WHERE run_id=%s", (run_id,)
+        ).fetchone()
+        if not row or row[0] is None:
+            return None
+        report = EvalRunReport.model_validate(row[0])
+        if report.run_id != run_id:
+            raise ValueError("Database read-back returned an inconsistent run ID.")
+        return report
+
+
+def migrate_public_observability_schema(schema_path: Path) -> bool:
+    """Opt-in, additive-only bundled schema migration on a configured EvalGate DB."""
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        return False
+    import psycopg
+
+    with psycopg.connect(url, connect_timeout=8) as conn:
+        conn.execute(schema_path.read_text(encoding="utf-8"))
+    return True
+
+
 def update_dashboard_index(
     data_dir: Path,
     entries: list[tuple[str, EvalRunReport]],
@@ -137,6 +194,10 @@ def update_dashboard_index(
                 "run_id": report.run_id,
                 "label": report.label,
                 "adapter": report.adapter,
+                "dataset_name": report.dataset_name,
+                "target_revision": report.target_revision,
+                "dataset_digest": report.dataset_digest,
+                "workspace_live_contract": report.workspace_live_contract,
                 "passed_gate": report.passed_gate,
                 "created_at": report.created_at,
                 "total_cases": report.total_cases,
@@ -183,14 +244,14 @@ def export_runs_from_postgres(
             )
 
     reports: list[EvalRunReport] = []
-    with psycopg.connect(url) as conn:
+    with psycopg.connect(url, connect_timeout=8) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT run_id, label, adapter, target_url, git_sha, git_branch, pr_number,
                        is_baseline, dataset_name, total_cases, passed_gate, judge_enabled,
                        judge_model, langfuse_trace_url, metrics_json, gate_results_json,
-                       worst_case_json, created_at
+                       worst_case_json, created_at, report_json
                 FROM eval_runs
                 WHERE (%s::text IS NULL OR dataset_name = %s)
                 ORDER BY (CASE WHEN adapter = 'live_http' THEN 0 ELSE 1 END), created_at DESC
@@ -205,16 +266,22 @@ def export_runs_from_postgres(
             run_rows = cur.fetchall()
             for row in run_rows:
                 run_id = row[0]
+                if len(row) > 18 and row[18] is not None:
+                    stored = EvalRunReport.model_validate(row[18])
+                    if stored.run_id != run_id or len(stored.cases) != stored.total_cases:
+                        raise ValueError("Stored report identity or case count is inconsistent.")
+                    reports.append(stored)
+                    continue
                 cur.execute(
                     """
-                    SELECT case_id, category, answerable, safety_type, passed, answer,
+                    SELECT DISTINCT ON (case_id) case_id, category, answerable, safety_type, passed, answer,
                            answer_model, expected_pages_json, retrieved_pages_json,
                            citations_json, tools_json, scores_json, failure_reasons_json,
                            latency_ms, tokens_total, cost_usd, usage_estimated,
                            langfuse_trace_url, error
                     FROM eval_case_results
                     WHERE run_id = %s
-                    ORDER BY case_id ASC
+                    ORDER BY case_id ASC, id ASC
                     """,
                     (run_id,),
                 )
@@ -281,6 +348,8 @@ def export_runs_from_postgres(
                 )
 
     if reports:
+        if any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", r.run_id) for r in reports):
+            raise ValueError("Unsafe run ID in database export.")
         entries = [(f"run_{r.run_id}.json", r) for r in reports]
         save_report_json(reports[0], data_dir / "latest.json")
         update_dashboard_index(data_dir, entries)

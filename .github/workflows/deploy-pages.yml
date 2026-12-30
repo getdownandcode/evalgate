@@ -3,6 +3,9 @@ name: Deploy Dashboard to GitHub Pages
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: [EvalGate CI]
+    types: [completed]
   workflow_dispatch:
     inputs:
       sample_eval_run:
@@ -18,30 +21,35 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: github.repository == 'getdownandcode/evalgate' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'repository_dispatch')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
 
-      # Do not bulk-export a private database into a public dashboard.
-      - name: Download requested public sample result
-        if: github.event_name == 'workflow_dispatch' && inputs.sample_eval_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: evalgate-report
-          run-id: ${{ inputs.sample_eval_run }}
-          github-token: ${{ github.token }}
-          path: sample-report
-      - name: Stage only the canonical public sample
-        if: github.event_name == 'workflow_dispatch' && inputs.sample_eval_run != ''
-        run: uv run --frozen python -m evalgate stage-public-sample --report sample-report/eval-report.json
+      # Rebuild from trusted canonical CI reports and committed public history only.
+      # No bulk DB export, and no checkout of the source workflow's PR/branch code.
+      - name: Stage bounded trusted public workflow history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN: ${{ github.event.workflow_run.id || inputs.sample_eval_run || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_RUN" ]]; then
+            uv run --frozen python scripts/publish_ci_reports.py --run-id "$REQUESTED_RUN"
+          else
+            uv run --frozen python scripts/publish_ci_reports.py
+          fi
 
       - uses: actions/setup-node@v4
         with:

@@ -1,0 +1,5 @@
+lane,mode,crate_fee_eur,crates,notes
+north-rail,standard,18.25,4,Weekday pickup
+south-rail, Express ,23.50,3,Evening pickup
+north-road,STANDARD,12.75,2,Small van
+east-sea,express,32.10,1,Harbor pickup

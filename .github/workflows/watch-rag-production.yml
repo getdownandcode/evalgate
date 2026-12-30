@@ -1,0 +1,52 @@
+name: Watch public RAG production revision
+on:
+  schedule:
+    # Avoid the top-of-hour queue; one metadata-only check per hour.
+    - cron: '23 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: evalgate-production-watch
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository == 'getdownandcode/evalgate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Request one smoke for a newly released main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          revision="$(curl -fsS --max-time 10 https://agentic-rag-platform-zeta.vercel.app/api/config | jq -r '.deployment_revision // empty')"
+          if [[ ! "$revision" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "No exact public deployment SHA; no inference requested."
+            exit 0
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          git -C "$tmp" init -q
+          GIT_TERMINAL_PROMPT=0 git -C "$tmp" fetch --depth=1 --filter=tree:0             https://github.com/getdownandcode/agentic-rag-platform.git refs/heads/main
+          main="$(git -C "$tmp" rev-parse FETCH_HEAD)"
+          if [[ "$main" != "$revision" ]]; then
+            echo "Production has not deployed current main; no inference requested."
+            exit 0
+          fi
+          # Bound discovery to new releases; expiring history cannot make an old deployment eligible again.
+          committed="$(git -C "$tmp" show -s --format=%ct FETCH_HEAD)"
+          if (( $(date +%s) - committed > 7*24*60*60 )); then
+            echo "Revision is older than the seven-day discovery window; explicit manual run available."
+            exit 0
+          fi
+          label="RAG $revision · production smoke"
+          existing="$(gh api --paginate 'repos/getdownandcode/evalgate/actions/workflows/eval-gate.yml/runs?per_page=100' --jq '.workflow_runs[].display_title')"
+          if grep -Fxq "$label" <<< "$existing"; then
+            echo "This revision already has an attempted smoke. No repeated quota usage."
+            exit 0
+          fi
+          jq -nc --arg label "$label" --arg revision "$revision"             '{ref:"main",inputs:{adapter:"http",suite:"smoke",judge_provider:"none",label:$label,rag_revision:$revision}}' |
+            gh api --method POST repos/getdownandcode/evalgate/actions/workflows/eval-gate.yml/dispatches --input -
+          echo "Requested one revision-bound live smoke. The live workflow rechecks production before and after inference."

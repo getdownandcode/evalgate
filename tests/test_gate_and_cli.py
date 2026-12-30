@@ -88,7 +88,9 @@ def test_evaluate_gates_fail() -> None:
     assert results[1].reason == "above max 12.0s"
 
     skip_configs = {
-        "faithfulness": GateRule(metric="faithfulness", label="Faithfulness", threshold=0.8)
+        "faithfulness": GateRule(
+            metric="faithfulness", label="Faithfulness", threshold=0.8, required=False
+        )
     }
     skip_results, skip_passed = evaluate_gates(MetricSummary(), None, skip_configs)
     assert skip_passed is True

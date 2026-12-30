@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Collection
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from evalgate.models import (
     CaseRunResult,
@@ -17,12 +20,21 @@ from evalgate.models import (
 
 
 class GateRule(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     metric: str
     label: str
-    mode: str = "min"
+    mode: Literal["min", "max"] = "min"
     threshold: float
-    max_drop: float | None = None
+    max_drop: float | None = Field(default=None, ge=0)
     required: bool = True
+
+    @field_validator("metric")
+    @classmethod
+    def _known_metric(cls, value: str) -> str:
+        if value not in MetricSummary.model_fields:
+            raise ValueError(f"Unknown quality gate metric: {value}")
+        return value
 
 
 def load_gate_config(
@@ -43,15 +55,27 @@ def load_gate_config(
     section = raw.get("live_gates") if profile == "live" and raw.get("live_gates") else None
     if section is None:
         section = raw.get("gates") or {}
+    if not isinstance(section, dict) or not section:
+        raise ValueError(f"Gate profile {profile!r} contains no configured metrics")
     gates: dict[str, GateRule] = {}
     for metric, spec in section.items():
+        if not isinstance(spec, dict) or set(spec) - {
+            "label",
+            "mode",
+            "threshold",
+            "max_drop",
+            "required",
+        }:
+            raise ValueError(f"Invalid or unknown options for gate metric {metric!r}")
+        if "threshold" not in spec:
+            raise ValueError(f"Missing threshold for gate metric {metric!r}")
         gates[metric] = GateRule(
             metric=metric,
             label=str(spec.get("label", metric)),
             mode=str(spec.get("mode", "min")),
             threshold=float(spec["threshold"]),
             max_drop=float(spec["max_drop"]) if spec.get("max_drop") is not None else None,
-            required=bool(spec.get("required", True)),
+            required=spec.get("required", True),
         )
     return gates, pricing
 
@@ -60,32 +84,49 @@ def evaluate_gates(
     current: MetricSummary,
     baseline: MetricSummary | None,
     gate_configs: dict[str, GateRule],
+    *,
+    skip_missing_metrics: Collection[str] = (),
 ) -> tuple[list[GateCheckResult], bool]:
     """Evaluate all configured gates and return (results, passed_all_required)."""
     results: list[GateCheckResult] = []
-    passed_all = True
+    passed_all = bool(gate_configs)
 
     for metric, cfg in gate_configs.items():
         cur_val = getattr(current, metric, None)
         base_val = getattr(baseline, metric, None) if baseline is not None else None
-        if cur_val is None:
+        unavailable = cur_val is None
+        invalid = cur_val is not None and (
+            not isinstance(cur_val, (int, float)) or not math.isfinite(cur_val)
+        )
+        if unavailable or invalid:
+            skip = unavailable and (not cfg.required or metric in skip_missing_metrics)
+            if not skip and cfg.required:
+                passed_all = False
             results.append(
                 GateCheckResult(
                     metric=metric,
                     label=cfg.label,
-                    baseline=base_val,
+                    baseline=base_val if base_val is not None and math.isfinite(base_val) else None,
                     current=None,
                     threshold=cfg.threshold,
                     mode=cfg.mode,
                     max_drop=cfg.max_drop,
                     required=cfg.required,
-                    status="SKIP",
-                    reason="Metric unavailable for this run.",
+                    status="SKIP" if skip else "FAIL",
+                    reason=(
+                        "Non-finite metric returned."
+                        if invalid
+                        else "Metric unavailable for this run."
+                    ),
                 )
             )
             continue
 
         failed_reasons: list[str] = []
+        if base_val is not None and not math.isfinite(base_val):
+            if cfg.max_drop is not None:
+                failed_reasons.append("Invalid non-finite baseline metric")
+            base_val = None
         if cfg.mode == "min":
             if cur_val < cfg.threshold:
                 failed_reasons.append(f"below min {_fmt_metric(metric, cfg.threshold)}")

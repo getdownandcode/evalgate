@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -142,16 +143,13 @@ def parse_sse_frames(raw_text: str) -> list[tuple[str, str]]:
 
 
 def _to_int(value: Any) -> int | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
-    if isinstance(value, int | float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(float(value.strip()))
-        except ValueError:
-            return None
-    return None
+    try:
+        parsed = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return int(parsed) if math.isfinite(parsed) and parsed >= 0 and parsed.is_integer() else None
 
 
 def _first_int(mapping: Mapping[str, Any], keys: Sequence[str]) -> int | None:
@@ -248,6 +246,7 @@ def _build_response(
         tokens_output=final_output,
         usage_estimated=estimated,
         cost_usd=final_cost,
+        cost_reported=cost_usd is not None,
         error=error,
     )
 
@@ -352,16 +351,13 @@ def _parse_sse_response(
 
 
 def _to_float(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
-    if isinstance(value, int | float):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return float(value.strip())
-        except ValueError:
-            return None
-    return None
+    try:
+        parsed = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) and parsed >= 0 else None
 
 
 def _parse_retry_after(header_value: str | None) -> float | None:

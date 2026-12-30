@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Activity, ExternalLink, ListChecks, ShieldCheck, Workflow } from "lucide-react";
 import type { CaseRunResult, EvalRunReport, RunIndexEntry } from "./types";
 import { formatAdapterLabel, fmtDateTime } from "./lib/format";
+import { isVerifiedLiveCheck, parseRunIndex, parseRunReport, preferredFullRun, preferredRun, sameRecordedBaseline } from "./lib/report";
+import type { Review } from "./lib/report";
 import { CaseDrawer } from "./components/CaseDrawer";
 import { CasesView } from "./components/CasesView";
 import { GateView } from "./components/GateView";
@@ -20,72 +22,91 @@ const TABS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
 export function App() {
   const [tab, setTab] = useState<TabId>("overview");
   const [runs, setRuns] = useState<RunIndexEntry[]>([]);
-  const [selectedFile, setSelectedFile] = useState<string>("./data/latest.json");
-  const [current, setCurrent] = useState<EvalRunReport | null>(null);
+  const [selectedFile, setSelectedFile] = useState("");
   const [baseline, setBaseline] = useState<EvalRunReport | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [indexLoading, setIndexLoading] = useState(true);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const [indexAttempt, setIndexAttempt] = useState(0);
+  const [runAttempt, setRunAttempt] = useState(0);
+  const [reportState, setReportState] = useState<{ file: string; report: EvalRunReport | null; error: string | null }>({
+    file: "", report: null, error: null,
+  });
   const [selectedCase, setSelectedCase] = useState<CaseRunResult | null>(null);
+  const [reviewsByRun, setReviewsByRun] = useState<Record<string, Review[]>>({});
+  const selectedEntry = runs.find(run => run.file === selectedFile);
+  const current = !indexLoading && !indexError && selectedFile !== '' && reportState.file === selectedFile
+    && !reportState.error ? reportState.report : null;
+  const loading = indexLoading || Boolean(!indexError && selectedFile && (reportState.file !== selectedFile
+    || (!reportState.report && !reportState.error)));
+  const error = indexError || (reportState.file === selectedFile ? reportState.error : null);
 
-  useEffect(() => {
-    let active = true;
-    async function loadInitial() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [runsRes, baseRes] = await Promise.all([
-          fetch("./data/runs.json"),
-          fetch("./data/baseline.json"),
-        ]);
-        if (runsRes.ok) {
-          const list = (await runsRes.json()) as RunIndexEntry[];
-          if (active && list.length > 0) {
-            setRuns(list);
-            const full = list.find(r => r.total_cases === 15 && r.adapter === "live_http") ?? list.find(r => r.total_cases === 15 && r.adapter === "offline_rag");
-            setSelectedFile((full ?? list[0]).file);
-          }
-        }
-        if (baseRes.ok) {
-          const base = (await baseRes.json()) as EvalRunReport;
-          if (active) setBaseline(base);
-        }
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Unable to load evaluation index.");
-      }
-    }
-    loadInitial();
-    return () => {
-      active = false;
-    };
+  const selectRun = useCallback((file: string) => {
+    setSelectedCase(null);
+    setSelectedFile(file);
   }, []);
+  const closeCase = useCallback(() => setSelectedCase(null), []);
+  const reloadIndex = () => {
+    setSelectedCase(null);
+    setIndexLoading(true);
+    setIndexError(null);
+    setReportState({file:"",report:null,error:null});
+    setIndexAttempt(attempt => attempt + 1);
+  };
+  const reloadRun = () => {
+    setSelectedCase(null);
+    setReportState({file: "", report: null, error: null});
+    setRunAttempt(attempt => attempt + 1);
+  };
 
   useEffect(() => {
-    let active = true;
-    async function loadRun() {
-      setLoading(true);
-      setError(null);
+    const controller = new AbortController();
+    setIndexLoading(true);
+    setIndexError(null);
+    setBaseline(null);
+    void (async () => {
       try {
-        const res = await fetch(selectedFile);
-        if (!res.ok) throw new Error(`HTTP ${res.status} loading ${selectedFile}`);
-        const data = (await res.json()) as EvalRunReport;
-        if (active) setCurrent(data);
+        const res = await fetch("./data/runs.json", {signal: controller.signal, cache: "no-cache"});
+        if (!res.ok) throw new Error(`Run index unavailable (HTTP ${res.status}).`);
+        const list = parseRunIndex(await res.json());
+        if (controller.signal.aborted) return;
+        setRuns(list);
+        setSelectedFile(prev => list.some(r=>r.file===prev) ? prev : preferredRun(list)?.file ?? "");
       } catch (err) {
-        if (active) {
-          setError(
-            err instanceof Error
-              ? `Unable to load run data (${err.message}). Rebuild snapshots and refresh.`
-              : "Unable to load run data. Refresh to retry.",
-          );
-        }
+        if (!controller.signal.aborted) setIndexError(err instanceof Error ? err.message : "Unable to load evaluation index.");
       } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setIndexLoading(false);
       }
-    }
-    loadRun();
-    return () => {
-      active = false;
-    };
-  }, [selectedFile]);
+    })();
+    // The optional historical baseline can fail independently without blocking actual reports.
+    void fetch("./data/baseline.json", {signal: controller.signal, cache: "no-cache"})
+      .then(async res => {
+        if (!res.ok) return;
+        const base = parseRunReport(await res.json());
+        if (!controller.signal.aborted) setBaseline(base);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [indexAttempt]);
+
+  useEffect(() => {
+    if (!selectedEntry || indexLoading || indexError) return;
+    const file = selectedEntry.file;
+    const controller = new AbortController();
+    setReportState({file, report: null, error: null});
+    setSelectedCase(null);
+    void (async()=>{
+      try {
+        const res = await fetch(file, {signal: controller.signal, cache: "no-cache"});
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading the selected report.`);
+        const report = parseRunReport(await res.json(), selectedEntry.run_id);
+        if (!controller.signal.aborted) setReportState({file, report, error: null});
+      } catch (err) {
+        if (!controller.signal.aborted) setReportState({file, report: null,
+          error: err instanceof Error ? err.message : "Unable to load the selected report.",
+        });
+      }
+    })();
+    return () => controller.abort();
+  }, [selectedEntry, indexLoading, indexError, runAttempt]);
 
   useEffect(() => {
     const names: Record<TabId, string> = {
@@ -103,7 +124,7 @@ export function App() {
         Skip to content
       </a>
 
-      <header className="header-chrome sticky top-0 z-40 border-b backdrop-blur-md">
+      <header className="header-chrome sticky top-0 z-40 border-b backdrop-blur-md" inert={Boolean(selectedCase)}>
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <span
@@ -155,7 +176,7 @@ export function App() {
                 <select
                   name="run-selector"
                   value={selectedFile}
-                  onChange={(e) => setSelectedFile(e.target.value)}
+                  onChange={(e) => selectRun(e.target.value)}
                   className="h-8 max-w-[240px] truncate whitespace-nowrap border px-2.5 text-xs"
                   style={{
                     borderRadius: "var(--radius-control)",
@@ -164,9 +185,10 @@ export function App() {
                     color: "var(--color-text-primary)",
                   }}
                 >
+                  <option value="" disabled>Select a report</option>
                   {runs.map((run) => (
                     <option key={run.run_id} value={run.file}>
-                      {run.label} · {formatAdapterLabel(run.adapter)} · {fmtDateTime(run.created_at)} ({run.run_id.slice(-6)})
+                      {run.label} · {run.total_cases} cases · {formatAdapterLabel(run.adapter)} · {fmtDateTime(run.created_at)} ({run.run_id.slice(-6)})
                     </option>
                   ))}
                 </select>
@@ -190,8 +212,8 @@ export function App() {
         </div>
       </header>
 
-      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        {runs.length > 1 && (
+      <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 sm:px-6" inert={Boolean(selectedCase)} aria-busy={loading}>
+        {runs.length > 0 && (
           <div className="mb-5 md:hidden">
             <label className="block">
               <span className="mb-1 block text-xs" style={{ color: "var(--color-text-muted)" }}>
@@ -200,7 +222,7 @@ export function App() {
               <select
                 name="run-selector-mobile"
                 value={selectedFile}
-                onChange={(e) => setSelectedFile(e.target.value)}
+                onChange={(e) => selectRun(e.target.value)}
                 className="w-full border px-3 py-2 text-base"
                 style={{
                   borderRadius: "var(--radius-control)",
@@ -209,9 +231,10 @@ export function App() {
                   color: "var(--color-text-primary)",
                 }}
               >
+                <option value="" disabled>Select a report</option>
                 {runs.map((run) => (
                   <option key={run.run_id} value={run.file}>
-                    {run.label} · {fmtDateTime(run.created_at)} · {formatAdapterLabel(run.adapter)}
+                    {run.label} · {run.total_cases} cases · {fmtDateTime(run.created_at)} · {formatAdapterLabel(run.adapter)}
                   </option>
                 ))}
               </select>
@@ -228,36 +251,51 @@ export function App() {
               color: "var(--color-fail-fg)",
             }}
           >
-            {error}
+            <p>{error}</p>
+            <button type="button" className="mt-3 rounded border px-3 py-2 text-xs" onClick={indexError ? reloadIndex : reloadRun}>
+              Retry
+            </button>
+            {!indexError && <button type="button" className="mt-3 ms-2 rounded border px-3 py-2 text-xs" onClick={reloadIndex}>Refresh run index</button>}
           </div>
         )}
 
-        {loading && !current && !error && (
-          <div className="surface-card p-8 text-sm" style={{ color: "var(--color-text-secondary)" }}>
-            Loading evaluation run…
+        {loading && !current && !error && tab !== "setup" && (
+          <div role="status" className="surface-card p-8 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+            Loading {indexLoading ? "evaluation index" : "selected evaluation run"}…
+          </div>
+        )}
+        {!loading && !error && !current && tab !== "setup" && (
+          <div className="surface-card p-8 text-sm" role="status">
+            {runs.length ? "No actual benchmark is available yet. Select a saved fixture explicitly."
+              : "No evaluation runs are available yet."}
+            <button type="button" className="ms-3 rounded border px-3 py-2 text-xs" onClick={reloadIndex}>Refresh run index</button>
           </div>
         )}
 
         {current && tab === "overview" && (
           <GateView
             current={current}
-            baseline={current.adapter === "live_http" || current.dataset_name !== baseline?.dataset_name ? null : baseline}
+            baseline={sameRecordedBaseline(current, baseline)}
+            displayLabel={selectedEntry?.label}
             onInspectCase={setSelectedCase}
-            fullBenchmark={runs.find(r=>r.total_cases===15 && r.adapter==="live_http") ?? runs.find(r=>r.total_cases===15 && r.adapter==="offline_rag")}
-            liveChecks={runs.filter(r=>r.adapter==="live_http" && r.passed_gate && r.total_cases===3)}
-            onSelectRun={setSelectedFile}
+            fullBenchmark={preferredFullRun(runs)}
+            liveChecks={runs.filter(isVerifiedLiveCheck)}
+            onSelectRun={selectRun}
           />
         )}
         {current && tab === "cases" && (
-          <CasesView cases={current.cases} onInspectCase={setSelectedCase} />
+          <CasesView key={current.run_id} cases={current.cases} onInspectCase={setSelectedCase} />
         )}
         {current && tab === "safety" && (
-          <SafetyView current={current} runs={runs} onSelectRun={setSelectedFile} onInspectCase={setSelectedCase} />
+          <SafetyView current={current} runs={runs} onSelectRun={selectRun} onInspectCase={setSelectedCase}
+            reviews={reviewsByRun[current.run_id] ?? []}
+            onReviewsChange={rows => setReviewsByRun(prev=>({...prev, [current.run_id]:rows}))} />
         )}
-        {tab === "setup" && <SetupView />}
+        <div hidden={tab !== "setup"}><SetupView /></div>
       </main>
 
       <footer
+        inert={Boolean(selectedCase)}
         className="mx-auto max-w-6xl border-t px-4 py-6 text-xs sm:px-6"
         style={{
           borderColor: "var(--color-border-hairline)",
@@ -266,13 +304,13 @@ export function App() {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>
-            EvalGate · Live runs exported from PostgreSQL &amp; traced in Langfuse Cloud
+            EvalGate · Published evaluation reports
           </span>
-          <span>Estimated usage flagged wherever upstream omits token counts.</span>
+          <span>Provider, model, storage and trace provenance shown per run where recorded.</span>
         </div>
       </footer>
 
-      <CaseDrawer item={selectedCase} onClose={() => setSelectedCase(null)} />
+      <CaseDrawer item={selectedCase} targetUrl={current?.target_url} onClose={closeCase} />
     </div>
   );
 }

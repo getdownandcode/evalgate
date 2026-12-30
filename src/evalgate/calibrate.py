@@ -22,10 +22,13 @@ def load_human_labels_with_run_id(path: Path) -> tuple[dict[str, bool], str | No
         case_id = str(row.get("id", "")).strip()
         verdict = row.get("human_pass")
         if case_id and isinstance(verdict, bool):
+            if case_id in labels:
+                raise ValueError(f"Duplicate reviewed case in label file: {case_id}")
             labels[case_id] = verdict
             raw_run_id = row.get("calibrated_run_id")
-            if isinstance(raw_run_id, str) and raw_run_id.strip():
-                run_ids.add(raw_run_id.strip())
+            if not isinstance(raw_run_id, str) or not raw_run_id.strip():
+                raise ValueError(f"Reviewed case {case_id} must be bound to a report run ID")
+            run_ids.add(raw_run_id.strip())
     if len(run_ids) == 1:
         return labels, next(iter(run_ids))
     if len(run_ids) > 1:
@@ -74,7 +77,7 @@ def compute_calibration(
             f1=None,
             confusion={"tp": 0, "tn": 0, "fp": 0, "fn": 0},
         )
-    if calibrated_run_id is not None and run_id != calibrated_run_id:
+    if (run_id is not None or calibrated_run_id is not None) and run_id != calibrated_run_id:
         return CalibrationResult(
             status="needs_relabel",
             calibrated_run_id=calibrated_run_id,
