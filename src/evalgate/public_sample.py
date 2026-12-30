@@ -21,12 +21,14 @@ SAFETY_DATASET = Path("datasets/workspace_harbordesk_safety.jsonl")
 FULL_DATASET = Path("datasets/golden_harbordesk_15.jsonl")
 FULL_V2_DATASET = Path("datasets/golden_harbordesk_v2_30.jsonl")
 FULL_V3_DATASET = Path("datasets/golden_harbordesk_v3_30.jsonl")
+FULL_V4_DATASET = Path("datasets/golden_harbordesk_v4_30.jsonl")
 PUBLIC_SUITES = (
     SAMPLE_DATASET,
     SAFETY_DATASET,
     FULL_DATASET,
     FULL_V2_DATASET,
     FULL_V3_DATASET,
+    FULL_V4_DATASET,
     Path("datasets/workspace_harbordesk_smoke_v1.jsonl"),
 )
 # Fingerprint of the normalized, shipped workspace adapter; not an arbitrary YAML path.
@@ -162,7 +164,7 @@ def sanitized_public_report(
         and not report.judge_enabled
         and bool(re.fullmatch(r"[a-f0-9]{40}", report.target_revision or ""))
         and suite is not None
-        and suite[0] in {FULL_DATASET, FULL_V2_DATASET, FULL_V3_DATASET}
+        and suite[0] in {FULL_DATASET, FULL_V2_DATASET, FULL_V3_DATASET, FULL_V4_DATASET}
     )
     if not (
         suite is not None
@@ -202,10 +204,14 @@ def sanitized_public_report(
     }
     public = report.model_copy(
         update={
-            "label": "HarborDesk · v3 30-case benchmark (offline RAG)"
+            "label": "HarborDesk · v4 30-case benchmark (offline RAG)"
+            if offline and suite[0] == FULL_V4_DATASET
+            else "HarborDesk · v3 30-case benchmark (offline RAG)"
             if offline and suite[0] == FULL_V3_DATASET
             else f"HarborDesk · full {len(canonical)}-case benchmark (offline RAG)"
             if offline
+            else "HarborDesk · v4 30-case live benchmark"
+            if suite[0] == FULL_V4_DATASET
             else "HarborDesk · v3 30-case live benchmark"
             if suite[0] == FULL_V3_DATASET
             else "HarborDesk · v2 30-case live benchmark"

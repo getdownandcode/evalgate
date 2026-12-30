@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from evalgate.fact_checks import matches_typed_fact
 from evalgate.models import (
     AgentResponse,
     CaseRunResult,
@@ -395,7 +396,11 @@ def _fact_hits(case: EvalCase, answer: str) -> tuple[int, list[FactCheck]]:
     missed: list[FactCheck] = []
     hits = 0
     for fact in case.facts:
-        if _regex_matches(fact.pattern, answer):
+        if (
+            matches_typed_fact(fact.rule, answer)
+            if fact.rule is not None
+            else _regex_matches(fact.pattern or "", answer)
+        ):
             hits += 1
         else:
             missed.append(fact)
@@ -532,7 +537,9 @@ def score_case(
         if mrr is not None and mrr < 1.0:
             failures.append("MRR below 1.00: first relevant page was not ranked first")
     for fact in missed_facts:
-        label = fact.description or fact.pattern
+        label = (
+            fact.description or fact.pattern or (fact.rule.kind if fact.rule else "unknown fact")
+        )
         failures.append(f"Fact not supported: {label}")
     if citation_accuracy is not None and citation_accuracy < 1.0:
         failures.append(

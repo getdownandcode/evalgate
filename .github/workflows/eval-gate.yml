@@ -27,6 +27,7 @@ on:
           - full15
           - full30
           - full30v2
+          - full30v4
           - safety
       judge_provider:
         description: Optional model judge for HTTP runs
@@ -180,6 +181,7 @@ jobs:
               full15) DATASET=datasets/golden_harbordesk_15.jsonl ;;
               full30) DATASET=datasets/golden_harbordesk_v3_30.jsonl ;;
               full30v2) DATASET=datasets/golden_harbordesk_v2_30.jsonl ;;
+              full30v4) DATASET=datasets/golden_harbordesk_v4_30.jsonl ;;
               safety) DATASET=datasets/workspace_harbordesk_safety.jsonl ;;
               *) DATASET=datasets/workspace_harbordesk_smoke.jsonl ;;
             esac
@@ -200,6 +202,7 @@ jobs:
               safety) EXTRA_ARGS+=(--dataset datasets/workspace_harbordesk_safety.jsonl --gates configs/workspace_safety_gates.yaml) ;;
               full15) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_15.jsonl --baseline web/public/data/full15_baseline.json) ;;
               full30v2) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v2_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
+              full30v4) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v4_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
               *) EXTRA_ARGS+=(--dataset datasets/golden_harbordesk_v3_30.jsonl --gates configs/harbordesk_v2_gates.yaml) ;;
             esac
             EXTRA_ARGS+=(--gate-profile ci)

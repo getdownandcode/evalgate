@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 
 def _utc_now_iso() -> str:
@@ -27,14 +35,46 @@ def _validate_pattern(pattern: str) -> str:
     return pattern
 
 
+class _AliasRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aliases: list[str] = Field(min_length=1, max_length=12)
+
+    @field_validator("aliases")
+    @classmethod
+    def _valid_aliases(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 64 for value in values):
+            raise ValueError(
+                "Fact aliases require nonempty literal strings of at most 64 characters"
+            )
+        return values
+
+
+class RequiredConceptRule(_AliasRule):
+    kind: Literal["required_concept"]
+
+
+class IntegerFieldRule(_AliasRule):
+    kind: Literal["integer_field"]
+    value: StrictInt
+
+
 class FactCheck(_EvalModel):
     description: str = ""
-    pattern: str
+    pattern: str | None = None
+    rule: Annotated[RequiredConceptRule | IntegerFieldRule, Field(discriminator="kind")] | None = (
+        None
+    )
 
     @field_validator("pattern")
     @classmethod
-    def _valid_pattern(cls, value: str) -> str:
-        return _validate_pattern(value)
+    def _valid_pattern(cls, value: str | None) -> str | None:
+        return _validate_pattern(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _one_matcher(self) -> FactCheck:
+        if (self.pattern is None) == (self.rule is None):
+            raise ValueError("A fact requires exactly one regex pattern or typed rule")
+        return self
 
 
 class EvidenceSpec(_EvalModel):
